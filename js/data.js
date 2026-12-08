@@ -1,0 +1,243 @@
+// 게임 데이터: 함종, 진형, 지형, 시나리오.
+// 수치 조정은 대부분 이 파일에서 한다. 거리 단위는 '칸(격자 1칸)', 시간 단위는 '초'.
+var SF = (globalThis.SF = globalThis.SF || {});
+
+(function () {
+  // ── 함종 ─────────────────────────────────────────────
+  // 기호 1개가 실제로 몇 척을 뜻하는지는 시나리오의 shipsPerToken이 정한다.
+  SF.SHIP_CLASSES = {
+    battleship: {
+      id: 'battleship',
+      name: '전함',
+      hp: 100,
+      range: 10,
+      damage: 4.2,
+      cooldown: 2.0,
+      accuracy: 0.6,
+      speed: 2.3,
+      turnMul: 0.8,
+      size: 1.0,
+      priority: 3,
+    },
+    cruiser: {
+      id: 'cruiser',
+      name: '순양함',
+      hp: 70,
+      range: 8,
+      damage: 2.6,
+      cooldown: 1.4,
+      accuracy: 0.66,
+      speed: 2.9,
+      turnMul: 1.0,
+      size: 0.78,
+      priority: 2,
+    },
+    destroyer: {
+      id: 'destroyer',
+      name: '구축함',
+      hp: 45,
+      range: 6,
+      damage: 1.5,
+      cooldown: 0.8,
+      accuracy: 0.72,
+      speed: 3.6,
+      turnMul: 1.3,
+      size: 0.6,
+      priority: 1,
+    },
+  };
+  SF.CLASS_ORDER = ['battleship', 'cruiser', 'destroyer'];
+
+  // ── 진형 ─────────────────────────────────────────────
+  // frontArc: 정면 사격 반각(도). 그 바깥 ~115°까지는 부포 사격(40%), 그 뒤는 사각.
+  // sideMul/rearMul: 측면·후방에서 맞을 때 받는 피해·사기 타격 배율.
+  SF.FORMATIONS = {
+    line: {
+      id: 'line',
+      name: '횡대',
+      key: '1',
+      speed: 0.85,
+      turn: 40,
+      attack: 1.0,
+      shock: 1.0,
+      defense: 1.0,
+      frontArc: 75,
+      sideMul: 1.35,
+      rearMul: 1.75,
+      desc: '넓은 정면 화력. 측면·후방이 약하다.',
+    },
+    column: {
+      id: 'column',
+      name: '종대',
+      key: '2',
+      speed: 1.3,
+      turn: 75,
+      attack: 0.65,
+      shock: 1.0,
+      defense: 1.0,
+      frontArc: 35,
+      sideMul: 1.5,
+      rearMul: 1.5,
+      desc: '빠른 기동과 선회. 정면 화력이 약하고 옆구리가 길게 노출된다.',
+    },
+    wedge: {
+      id: 'wedge',
+      name: '쐐기진',
+      key: '3',
+      speed: 1.05,
+      turn: 55,
+      attack: 1.0,
+      shock: 1.4,
+      defense: 1.0,
+      frontArc: 50,
+      sideMul: 1.5,
+      rearMul: 1.9,
+      desc: '돌파 진형. 근거리 정면 사격의 피해와 사기 타격이 크다.',
+    },
+    circle: {
+      id: 'circle',
+      name: '방원진',
+      key: '4',
+      speed: 0.55,
+      turn: 120,
+      attack: 0.75,
+      shock: 1.0,
+      defense: 0.8,
+      frontArc: 180,
+      sideMul: 1.0,
+      rearMul: 1.0,
+      desc: '전방위 방어. 측후방 약점이 없지만 화력과 속도가 낮다.',
+    },
+  };
+  SF.FORMATION_ORDER = ['line', 'column', 'wedge', 'circle'];
+
+  // ── 지형 ─────────────────────────────────────────────
+  SF.TERRAIN = {
+    EMPTY: 0,
+    ASTEROID: 1, // 이동 감속, 안에 있는 함선은 덜 맞는다(엄폐)
+    NEBULA: 2, // 탐지 거리 감소, 안에 있으면 가까이 와야 보인다(은폐)
+    PLANET: 3, // 통과·사선 차단
+  };
+  SF.TERRAIN_INFO = {
+    0: { name: '우주 공간', move: 1.0 },
+    1: { name: '소행성대', move: 0.55, cover: 0.7 },
+    2: { name: '성운', move: 0.8, sensorMul: 0.6, concealRange: 6, accuracyMul: 0.85 },
+    3: { name: '행성', move: 0 },
+  };
+
+  // ── 전투 상수 ─────────────────────────────────────────
+  SF.RULES = {
+    sensorRange: 18,
+    sideArcLimit: 115, // 부포 사격이 가능한 최대 각도(도)
+    sideFireMul: 0.4,
+    frontHitArc: 60, // 피격 판정: 정면 범위(도)
+    rearHitArc: 120, // 이 각도보다 뒤면 후방
+    reformTime: 4.0,
+    baseCommandDelay: 0.6,
+    flagshipLostDelay: 1.5,
+    reactionDelay: 2.5, // 명령 없는 함대가 사각의 적에게 반응하기까지
+    moraleRecover: 1.5, // 초당
+    moraleRecoverAfter: 6, // 마지막 피격 후 회복 시작까지
+    moraleWaver: 30,
+    rallyAfter: 12,
+    ghostLife: 25,
+    damageMul: 0.8, // 전체 피해 배율(전투 길이 조절용)
+  };
+
+  // ── 시나리오 ─────────────────────────────────────────
+  // side 0 = 아군(플레이어), side 1 = 적군. heading 0 = 오른쪽.
+  const E = 0; // 동쪽(오른쪽)을 향함
+  const W = Math.PI; // 서쪽(왼쪽)을 향함
+  const N = -Math.PI / 2; // 북쪽(위)을 향함
+  const S = Math.PI / 2; // 남쪽(아래)을 향함
+
+  function comp(bb, ca, dd) {
+    return { battleship: bb, cruiser: ca, destroyer: dd };
+  }
+
+  SF.SCENARIOS = [
+    {
+      id: 'encounter',
+      name: '조우전',
+      scale: '소규모 · 기호 1개 = 1척',
+      desc: '전대 3개씩 맞붙는 짧은 교전. 함선 한 척 한 척이 보이는 건담·스타워즈 규모로 조작을 익혀 보세요.',
+      mapW: 60,
+      mapH: 38,
+      seed: 11,
+      shipsPerToken: 1,
+      unitWord: '전대',
+      terrain: [
+        { type: 'nebula', x: 30, y: 8, r: 7 },
+        { type: 'asteroid', x: 28, y: 29, r: 6 },
+        { type: 'planet', x: 33, y: 19, r: 2.2 },
+      ],
+      fleets: [
+        { side: 0, name: '제1전대', x: 9, y: 13, heading: E, comp: comp(2, 3, 3), morale: 85 },
+        { side: 0, name: '제2전대', x: 9, y: 21, heading: E, comp: comp(1, 3, 3), morale: 85 },
+        { side: 0, name: '제3전대', x: 9, y: 29, heading: E, comp: comp(0, 2, 5), morale: 90, veteran: true },
+        { side: 1, name: '적 제1전대', x: 51, y: 12, heading: W, comp: comp(2, 3, 3), morale: 80 },
+        { side: 1, name: '적 제2전대', x: 51, y: 20, heading: W, comp: comp(2, 2, 3), morale: 80 },
+        { side: 1, name: '적 제3전대', x: 51, y: 28, heading: W, comp: comp(0, 3, 4), morale: 80 },
+      ],
+    },
+    {
+      id: 'pitched',
+      name: '정면 회전',
+      scale: '대규모 · 기호 1개 = 100척',
+      desc: '양군 5개 함대, 1만 6천 척이 맞서는 라인배틀. 소행성대와 성운을 끼고 진형과 측면 공격으로 적 전열을 무너뜨리세요.',
+      mapW: 96,
+      mapH: 60,
+      seed: 23,
+      shipsPerToken: 100,
+      unitWord: '함대',
+      terrain: [
+        { type: 'asteroid', x: 46, y: 11, r: 9 },
+        { type: 'nebula', x: 52, y: 49, r: 10 },
+        { type: 'planet', x: 70, y: 30, r: 3 },
+        { type: 'asteroid', x: 30, y: 56, r: 4 },
+      ],
+      fleets: [
+        { side: 0, name: '제1함대', x: 14, y: 9, heading: E, comp: comp(4, 6, 6), morale: 85 },
+        { side: 0, name: '제2함대', x: 14, y: 19.5, heading: E, comp: comp(5, 6, 5), morale: 85 },
+        { side: 0, name: '제3함대', x: 12, y: 30, heading: E, comp: comp(6, 6, 4), morale: 90, veteran: true },
+        { side: 0, name: '제4함대', x: 14, y: 40.5, heading: E, comp: comp(4, 6, 6), morale: 80 },
+        { side: 0, name: '제5함대', x: 14, y: 51, heading: E, comp: comp(1, 5, 10), morale: 85 },
+        { side: 1, name: '적 제1함대', x: 82, y: 9, heading: W, comp: comp(5, 6, 5), morale: 85 },
+        { side: 1, name: '적 제2함대', x: 82, y: 19.5, heading: W, comp: comp(4, 6, 6), morale: 80 },
+        { side: 1, name: '적 제3함대', x: 84, y: 30, heading: W, comp: comp(6, 6, 4), morale: 85 },
+        { side: 1, name: '적 제4함대', x: 82, y: 40.5, heading: W, comp: comp(4, 6, 6), morale: 80 },
+        { side: 1, name: '적 제5함대', x: 82, y: 51, heading: W, comp: comp(2, 5, 9), morale: 80 },
+      ],
+    },
+    {
+      id: 'breakout',
+      name: '각개격파',
+      scale: '대규모 · 기호 1개 = 100척',
+      desc: '수적 열세인 아군 4개 함대를 적 6개 함대가 세 방향에서 포위하려 한다. 적이 합류하기 전에 하나씩 격파하라.',
+      mapW: 110,
+      mapH: 70,
+      seed: 37,
+      shipsPerToken: 100,
+      unitWord: '함대',
+      terrain: [
+        { type: 'nebula', x: 62, y: 22, r: 9 },
+        { type: 'asteroid', x: 64, y: 50, r: 8 },
+        { type: 'planet', x: 26, y: 18, r: 3.5 },
+        { type: 'asteroid', x: 88, y: 64, r: 6 },
+        { type: 'nebula', x: 18, y: 58, r: 7 },
+      ],
+      fleets: [
+        { side: 0, name: '제1함대', x: 38, y: 26, heading: E, comp: comp(5, 6, 5), morale: 90, veteran: true },
+        { side: 0, name: '제2함대', x: 38, y: 37, heading: E, comp: comp(4, 6, 6), morale: 90 },
+        { side: 0, name: '제3함대', x: 29, y: 31, heading: E, comp: comp(6, 6, 4), morale: 90 },
+        { side: 0, name: '제4함대', x: 29, y: 42, heading: E, comp: comp(1, 5, 10), morale: 90, veteran: true },
+        { side: 1, name: '적 북부 제1함대', x: 66, y: 5, heading: S, comp: comp(4, 4, 3), morale: 75, group: 'north' },
+        { side: 1, name: '적 북부 제2함대', x: 78, y: 5, heading: S, comp: comp(3, 4, 4), morale: 75, group: 'north' },
+        { side: 1, name: '적 동부 제1함대', x: 104, y: 29, heading: W, comp: comp(4, 4, 4), morale: 75, group: 'east' },
+        { side: 1, name: '적 동부 제2함대', x: 104, y: 41, heading: W, comp: comp(3, 5, 4), morale: 75, group: 'east' },
+        { side: 1, name: '적 남부 제1함대', x: 44, y: 65, heading: N, comp: comp(4, 4, 3), morale: 75, group: 'south' },
+        { side: 1, name: '적 남부 제2함대', x: 56, y: 65, heading: N, comp: comp(2, 5, 5), morale: 75, group: 'south' },
+      ],
+    },
+  ];
+})();

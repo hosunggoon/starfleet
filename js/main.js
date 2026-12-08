@@ -1,0 +1,210 @@
+// 앱 진입점: 게임 루프, 선택 상태, 플레이어 명령.
+var SF = (globalThis.SF = globalThis.SF || {});
+
+(function () {
+  const { dist, angleTo } = SF.util;
+  const DT = 1 / 30; // 시뮬레이션 고정 시간 간격
+  const SPEEDS = [1, 2, 4];
+
+  class App {
+    constructor() {
+      this.canvas = document.getElementById('game');
+      this.minimap = document.getElementById('minimap');
+      this.renderer = new SF.Renderer(this.canvas, this.minimap);
+      this.selection = new Set();
+      this.inspectId = null;
+      this.hoverId = null;
+      this.paused = true;
+      this.speed = 1;
+      this.battle = null;
+      this.scenarioId = null;
+      this.pings = [];
+      this.acc = 0;
+      this.last = performance.now();
+      this.input = new SF.Input(this);
+      this.ui = new SF.UI(this);
+      window.addEventListener('resize', () => this.renderer.resize());
+      requestAnimationFrame((t) => this.frame(t));
+
+      // 테스트·공유용: ?scenario=pitched&run=1&speed=2
+      const q = new URLSearchParams(location.search);
+      if (q.get('scenario')) {
+        this.start(q.get('scenario'));
+        if (q.get('speed')) this.speed = Number(q.get('speed')) || 1;
+        if (q.get('run') === '1') this.paused = false;
+      }
+    }
+
+    overlayOpen() {
+      return this.ui.overlayOpen();
+    }
+
+    start(id) {
+      const sc = SF.SCENARIOS.find((s) => s.id === id) || SF.SCENARIOS[0];
+      this.scenarioId = sc.id;
+      this.battle = new SF.Battle(sc);
+      this.selection.clear();
+      this.inspectId = null;
+      this.hoverId = null;
+      this.paused = true;
+      this.acc = 0;
+      this.pings = [];
+      this.battle.on((type, payload) => {
+        if (type === 'log') this.ui.addLog(payload);
+        else if (type === 'end') setTimeout(() => this.battle && this.battle.over && this.ui.showResult(payload), 1500);
+        else if ((type === 'destroyed' || type === 'withdrawn') && payload.side === 0) this.selection.delete(payload.id);
+      });
+      this.renderer.setBattle(this.battle);
+      this.ui.onBattleStart();
+      this.battle.log(`${sc.name} — 전투 준비. 배치를 확인하고 Space로 시작하세요`, 'info');
+    }
+
+    selectedFleets() {
+      if (!this.battle) return [];
+      const out = [];
+      for (const id of this.selection) {
+        const f = this.battle.fleetById(id);
+        if (f && !f.removed) out.push(f);
+      }
+      return out;
+    }
+    commandable() {
+      return this.selectedFleets().filter((f) => !f.routing);
+    }
+
+    // 여러 함대를 목적지에 횡렬로 펼친다. facing이 null이면 진행 방향에 수직.
+    arrangeTargets(x, y, facing) {
+      const sel = this.commandable();
+      if (!sel.length) return [];
+      const map = this.battle.map;
+      if (sel.length === 1) {
+        const p = map.nearestWalkable(x, y);
+        return [{ fleet: sel[0], x: p.x, y: p.y, heading: facing }];
+      }
+      const c = SF.centroid(sel);
+      let th = facing;
+      if (th === null) th = dist(c.x, c.y, x, y) < 0.5 ? sel[0].heading : angleTo(c.x, c.y, x, y);
+      const rx = -Math.sin(th);
+      const ry = Math.cos(th);
+      sel.sort((a, b) => a.x * rx + a.y * ry - (b.x * rx + b.y * ry));
+      const gap = 1.5;
+      const widths = sel.map((f) => f.width || 3);
+      const total = widths.reduce((s, w) => s + w, 0) + gap * (sel.length - 1);
+      let cur = -total / 2;
+      return sel.map((f, i) => {
+        const off = cur + widths[i] / 2;
+        cur += widths[i] + gap;
+        const p = map.nearestWalkable(x + rx * off, y + ry * off);
+        return { fleet: f, x: p.x, y: p.y, heading: th };
+      });
+    }
+
+    issueMove(targets) {
+      if (!targets.length) return;
+      for (const t of targets) this.battle.order(t.fleet, { type: 'move', x: t.x, y: t.y, finalHeading: t.heading });
+      for (const t of targets) this.pings.push({ x: t.x, y: t.y, life: 0.5, enemy: false });
+    }
+    issueAttack(enemy) {
+      const sel = this.commandable();
+      if (!sel.length) return;
+      for (const f of sel) this.battle.order(f, { type: 'attack', targetId: enemy.id });
+      this.pings.push({ x: enemy.x, y: enemy.y, life: 0.6, enemy: true });
+      this.inspectId = null;
+    }
+    cmdFormation(id) {
+      for (const f of this.commandable()) this.battle.order(f, { type: 'formation', formation: id });
+      this.ui.refresh();
+    }
+    cmdStop() {
+      for (const f of this.commandable()) this.battle.order(f, { type: 'stop' });
+    }
+    cmdRetreat() {
+      for (const f of this.commandable()) this.battle.order(f, { type: 'retreat' });
+    }
+    cmdToggleStance() {
+      const sel = this.commandable();
+      if (!sel.length) return;
+      const toHold = !sel.every((f) => f.stance === 'hold');
+      for (const f of sel) f.stance = toHold ? 'hold' : 'auto';
+      this.ui.refresh();
+    }
+    focusSelection() {
+      const sel = this.selectedFleets();
+      if (!sel.length) return;
+      const c = SF.centroid(sel);
+      this.renderer.centerOn(c.x, c.y);
+    }
+    selectAll() {
+      this.selection.clear();
+      for (const f of this.battle.fleets) if (f.side === 0 && !f.removed) this.selection.add(f.id);
+      this.inspectId = null;
+      this.ui.refresh();
+    }
+    cycleFleet(dir) {
+      const list = this.battle.fleets.filter((f) => f.side === 0 && !f.removed);
+      if (!list.length) return;
+      const cur = this.selection.size === 1 ? [...this.selection][0] : null;
+      let i = list.findIndex((f) => f.id === cur);
+      i = i < 0 ? 0 : (i + dir + list.length) % list.length;
+      this.selection.clear();
+      this.selection.add(list[i].id);
+      this.renderer.centerOn(list[i].x, list[i].y);
+      this.ui.refresh();
+    }
+    clickCard(f, shift) {
+      if (f.removed) return;
+      if (shift) {
+        if (this.selection.has(f.id)) this.selection.delete(f.id);
+        else this.selection.add(f.id);
+      } else {
+        this.selection.clear();
+        this.selection.add(f.id);
+      }
+      this.inspectId = null;
+      this.ui.refresh();
+    }
+
+    togglePause() {
+      if (!this.battle || this.battle.over) return;
+      this.paused = !this.paused;
+      this.ui.refresh();
+    }
+    setSpeed(v) {
+      this.speed = v;
+      if (this.battle && !this.battle.over) this.paused = false;
+      this.ui.refresh();
+    }
+    stepSpeed(d) {
+      let i = SPEEDS.indexOf(this.speed);
+      i = Math.max(0, Math.min(SPEEDS.length - 1, i + d));
+      this.speed = SPEEDS[i];
+      this.ui.refresh();
+    }
+
+    frame(now) {
+      const real = Math.min(0.1, (now - this.last) / 1000);
+      this.last = now;
+      this.input.update(real);
+      const b = this.battle;
+      if (b && !this.paused && !b.over && !this.overlayOpen()) {
+        this.acc += real * this.speed;
+        let n = 0;
+        while (this.acc >= DT && n < 16) {
+          b.step(DT);
+          this.acc -= DT;
+          n++;
+        }
+        if (n >= 16) this.acc = 0;
+      }
+      for (const p of this.pings) p.life -= real;
+      this.pings = this.pings.filter((p) => p.life > 0);
+      this.renderer.draw(this);
+      if (b) this.ui.tick(real);
+      requestAnimationFrame((t) => this.frame(t));
+    }
+  }
+
+  window.addEventListener('DOMContentLoaded', () => {
+    window.app = new App();
+  });
+})();

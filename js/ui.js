@@ -1,0 +1,368 @@
+// DOM HUD: 상단 바, 함대 카드, 상세 패널, 전투 로그, 시작·결과·도움말 화면.
+var SF = (globalThis.SF = globalThis.SF || {});
+
+(function () {
+  const { formatTime, formatNumber } = SF.util;
+  const $ = (id) => document.getElementById(id);
+
+  function moraleColor(m) {
+    return m > 60 ? '#6fe3a1' : m > 30 ? '#ffc34d' : '#ff6a5a';
+  }
+  function moraleWord(f) {
+    if (f.routing) return '패주';
+    if (f.morale < SF.RULES.moraleWaver) return '동요';
+    if (f.morale > 75) return '고양';
+    return '정상';
+  }
+  function statusClass(f) {
+    if (f.removed || f.routing) return 'bad';
+    if (f.morale < SF.RULES.moraleWaver || f.reformTimer > 0) return 'warn';
+    return '';
+  }
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  }
+
+  class UI {
+    constructor(app) {
+      this.app = app;
+      this.timer = 0;
+      this.cards = new Map();
+      this.lastInfo = '';
+      this.hoverDesc = null;
+      this.el = {
+        topbar: $('topbar'),
+        scn: $('tb-scenario'),
+        scale: $('tb-scale'),
+        ally: $('tb-ally'),
+        enemy: $('tb-enemy'),
+        allybar: $('tb-allybar'),
+        time: $('tb-time'),
+        speed: $('tb-speed'),
+        pause: $('pause-banner'),
+        log: $('log'),
+        detail: $('detail'),
+        roster: $('roster'),
+        minimap: $('minimap'),
+        menu: $('menu'),
+        result: $('result'),
+        help: $('help'),
+      };
+      this.buildScenarioList();
+      this.buildDetail();
+      this.bindButtons();
+    }
+
+    // ── 시작 화면 ───────────────────────────────────
+    buildScenarioList() {
+      const list = $('scenario-list');
+      list.innerHTML = '';
+      for (const sc of SF.SCENARIOS) {
+        const a = sc.fleets.filter((f) => f.side === 0);
+        const e = sc.fleets.filter((f) => f.side === 1);
+        const ships = (arr) => arr.reduce((s, f) => s + Object.values(f.comp).reduce((x, y) => x + y, 0), 0) * (sc.shipsPerToken || 1);
+        const btn = document.createElement('button');
+        btn.className = 'scn';
+        btn.innerHTML = `
+          <span class="nm">${esc(sc.name)}</span>
+          <span class="sc">${esc(sc.scale)}</span>
+          <span class="ds">${esc(sc.desc)}</span>
+          <span class="ft"><span class="a">아군 ${a.length}개 ${esc(sc.unitWord)} · ${formatNumber(ships(a))}척</span><br><span class="e">적군 ${e.length}개 ${esc(sc.unitWord)} · ${formatNumber(ships(e))}척</span></span>`;
+        btn.addEventListener('click', () => this.app.start(sc.id));
+        list.appendChild(btn);
+      }
+    }
+
+    bindButtons() {
+      const app = this.app;
+      this.el.speed.querySelectorAll('button').forEach((b) =>
+        b.addEventListener('click', () => {
+          const v = Number(b.dataset.speed);
+          if (v === 0) app.togglePause();
+          else app.setSpeed(v);
+        }),
+      );
+      $('btn-help').addEventListener('click', () => this.toggleHelp());
+      $('btn-help2').addEventListener('click', () => this.toggleHelp());
+      $('btn-closehelp').addEventListener('click', () => this.toggleHelp(false));
+      $('btn-menu').addEventListener('click', () => this.showMenu());
+      $('btn-retry').addEventListener('click', () => app.start(app.scenarioId));
+      $('btn-tomenu').addEventListener('click', () => this.showMenu());
+      $('btn-review').addEventListener('click', () => this.el.result.classList.add('hidden'));
+    }
+
+    overlayOpen() {
+      return !this.el.menu.classList.contains('hidden') || !this.el.help.classList.contains('hidden') || !this.el.result.classList.contains('hidden');
+    }
+    toggleHelp(force) {
+      const h = this.el.help;
+      const show = force === undefined ? h.classList.contains('hidden') : force;
+      h.classList.toggle('hidden', !show);
+    }
+    closeTopOverlay() {
+      if (!this.el.help.classList.contains('hidden')) {
+        this.el.help.classList.add('hidden');
+        return true;
+      }
+      if (!this.el.result.classList.contains('hidden')) {
+        this.el.result.classList.add('hidden');
+        return true;
+      }
+      if (!this.el.menu.classList.contains('hidden') && this.app.battle) {
+        this.el.menu.classList.add('hidden');
+        return true;
+      }
+      return false;
+    }
+    showMenu() {
+      this.app.paused = true;
+      this.el.menu.classList.remove('hidden');
+      this.el.result.classList.add('hidden');
+    }
+
+    // ── 전투 시작 ───────────────────────────────────
+    onBattleStart() {
+      const b = this.app.battle;
+      for (const id of ['topbar', 'log', 'detail', 'roster', 'minimap']) this.el[id].classList.remove('hidden');
+      this.el.menu.classList.add('hidden');
+      this.el.result.classList.add('hidden');
+      this.el.scn.textContent = b.sc.name;
+      this.el.scale.textContent = b.sc.scale;
+      this.el.log.innerHTML = '';
+      this.buildRoster();
+      this.lastInfo = '';
+      this.update();
+    }
+
+    buildRoster() {
+      const b = this.app.battle;
+      const r = this.el.roster;
+      r.innerHTML = '';
+      this.cards.clear();
+      for (const f of b.fleets) {
+        if (f.side !== 0) continue;
+        const card = document.createElement('div');
+        card.className = 'card';
+        card.innerHTML = `
+          <div class="top"><span>${esc(f.name)}</span><span class="f"></span></div>
+          <div class="n"></div>
+          <div class="bar hp"><div style="background:#5fb4ff"></div></div>
+          <div class="bar mo"><div></div></div>
+          <div class="st"></div>`;
+        card.addEventListener('click', (e) => this.app.clickCard(f, e.shiftKey));
+        card.addEventListener('dblclick', () => this.app.renderer.centerOn(f.x, f.y));
+        r.appendChild(card);
+        this.cards.set(f.id, {
+          card,
+          form: card.querySelector('.f'),
+          n: card.querySelector('.n'),
+          hp: card.querySelector('.hp > div'),
+          mo: card.querySelector('.mo > div'),
+          st: card.querySelector('.st'),
+        });
+      }
+    }
+
+    // 고정된 명령 버튼 + 갱신되는 정보 영역
+    buildDetail() {
+      const d = this.el.detail;
+      d.innerHTML = `<div class="info"></div>
+        <div class="cmds">
+          ${SF.FORMATION_ORDER.map((id) => `<button data-form="${id}">${SF.FORMATIONS[id].name}<small>${SF.FORMATIONS[id].key}</small></button>`).join('')}
+          <button data-cmd="stop">정지<small>X</small></button>
+          <button data-cmd="retreat">후퇴<small>R</small></button>
+          <button data-cmd="stance" style="grid-column: span 2">자동 대응<small>H</small></button>
+        </div>
+        <div class="desc"></div>`;
+      this.infoEl = d.querySelector('.info');
+      this.cmdsEl = d.querySelector('.cmds');
+      this.descEl = d.querySelector('.desc');
+      this.stanceBtn = d.querySelector('[data-cmd="stance"]');
+      const app = this.app;
+      d.querySelectorAll('[data-form]').forEach((b) => {
+        b.addEventListener('click', () => app.cmdFormation(b.dataset.form));
+        b.addEventListener('mouseenter', () => (this.hoverDesc = `${SF.FORMATIONS[b.dataset.form].name}: ${SF.FORMATIONS[b.dataset.form].desc}`));
+        b.addEventListener('mouseleave', () => (this.hoverDesc = null));
+      });
+      const descs = {
+        stop: '현재 명령을 취소하고 그 자리에 멈춘다.',
+        retreat: '출발한 쪽 전장 가장자리로 철수한다. 도착하면 전장에서 빠진다(패배로 치지 않음).',
+        stance: '자동 대응: 사각에서 적이 다가오면 잠시 후 스스로 선회. 방향 고정: 지정한 방향을 유지.',
+      };
+      d.querySelectorAll('[data-cmd]').forEach((b) => {
+        const c = b.dataset.cmd;
+        b.addEventListener('click', () => {
+          if (c === 'stop') app.cmdStop();
+          else if (c === 'retreat') app.cmdRetreat();
+          else app.cmdToggleStance();
+        });
+        b.addEventListener('mouseenter', () => (this.hoverDesc = descs[c]));
+        b.addEventListener('mouseleave', () => (this.hoverDesc = null));
+      });
+    }
+
+    refresh() {
+      this.timer = 0;
+      this.update();
+    }
+
+    tick(dt) {
+      this.timer -= dt;
+      if (this.timer > 0) return;
+      this.timer = 0.15;
+      this.update();
+    }
+
+    update() {
+      const app = this.app;
+      const b = app.battle;
+      if (!b) return;
+      const per = b.perToken;
+
+      // 상단 바
+      let ally = 0;
+      for (const f of b.fleets) if (f.side === 0 && !f.removed) ally += f.displayShips(per);
+      let enemy = 0;
+      let unknown = false;
+      for (const f of b.fleets) {
+        if (f.side !== 1 || f.removed) continue;
+        if (f.visible[0]) enemy += f.displayShips(per);
+        else if (f.lastSeen[0]) enemy += f.lastSeen[0].count * per;
+        else unknown = true;
+      }
+      this.el.ally.textContent = formatNumber(ally);
+      this.el.enemy.textContent = formatNumber(enemy) + (unknown ? '+?' : '');
+      this.el.allybar.style.width = (ally + enemy > 0 ? (100 * ally) / (ally + enemy) : 50) + '%';
+      this.el.time.textContent = formatTime(b.time);
+      this.el.speed.querySelectorAll('button').forEach((bt) => {
+        const v = Number(bt.dataset.speed);
+        bt.classList.toggle('active', v === 0 ? app.paused : !app.paused && v === app.speed);
+      });
+      this.el.pause.classList.toggle('hidden', !app.paused || b.over || this.overlayOpen());
+
+      // 함대 카드
+      for (const f of b.fleets) {
+        const c = this.cards.get(f.id);
+        if (!c) continue;
+        c.card.classList.toggle('sel', app.selection.has(f.id));
+        c.card.classList.toggle('routing', f.routing && !f.removed);
+        c.card.classList.toggle('gone', f.removed);
+        c.form.textContent = f.removed ? '' : f.form().name;
+        c.n.textContent = formatNumber(f.displayShips(per)) + '척';
+        c.hp.style.width = 100 * f.strength() + '%';
+        c.mo.style.width = Math.max(0, f.morale) + '%';
+        c.mo.style.background = moraleColor(f.morale);
+        c.st.textContent = f.statusText();
+        c.st.className = 'st ' + statusClass(f);
+      }
+
+      // 상세 패널
+      this.updateDetail();
+
+      // 로그 퇴색
+      const entries = this.el.log.children;
+      for (const e of entries) {
+        const age = b.time - Number(e.dataset.t);
+        e.style.opacity = age > 20 ? 0.45 : 1;
+      }
+    }
+
+    updateDetail() {
+      const app = this.app;
+      const b = app.battle;
+      const per = b.perToken;
+      const sel = app.selectedFleets();
+      const insp = app.inspectId !== null ? b.fleetById(app.inspectId) : null;
+      const d = this.el.detail;
+      let html = '';
+      let showCmds = false;
+
+      if (sel.length === 1) {
+        const f = sel[0];
+        showCmds = true;
+        const cc = f.classCounts();
+        const total = f.tokenCount * per;
+        html = `<h3>${esc(f.name)} <span class="status ${statusClass(f)}">${esc(f.statusText())}</span></h3>
+          <div class="row"><span class="lbl">전력</span><span class="val">${formatNumber(f.displayShips(per))} / ${formatNumber(total)}척</span>
+            <div class="bar"><div style="width:${100 * f.strength()}%;background:#5fb4ff"></div></div></div>
+          <div class="row"><span class="lbl">사기</span><span class="val">${Math.max(0, Math.round(f.morale))} · ${moraleWord(f)}</span>
+            <div class="bar"><div style="width:${Math.max(0, f.morale)}%;background:${moraleColor(f.morale)}"></div></div></div>
+          <div class="meta">진형 <b>${f.form().name}</b>${f.reformTimer > 0 ? ` (재편 ${f.reformTimer.toFixed(1)}초)` : ''}
+            · 기함 <b>${f.flagshipLost ? '격침' : '건재'}</b> · 지휘 지연 <b>${f.commandDelay().toFixed(1)}초</b>${f.veteran ? ' · <b>정예</b>' : ''}<br>
+            ${SF.CLASS_ORDER.filter((c) => cc[c].total).map((c) => `${SF.SHIP_CLASSES[c].name} <b>${cc[c].alive}</b>/${cc[c].total}`).join(' · ')}</div>`;
+      } else if (sel.length > 1) {
+        showCmds = true;
+        const ships = sel.reduce((s, f) => s + f.displayShips(per), 0);
+        html = `<h3>${sel.length}개 ${esc(b.sc.unitWord)} 선택 <span class="status">${formatNumber(ships)}척</span></h3>
+          <div class="multi">${sel
+            .map(
+              (f) => `<div class="m"><span>${esc(f.name)} <small style="color:#7f93ad">${f.form().name}</small></span>
+              <div class="bar"><div style="width:${100 * f.strength()}%;background:#5fb4ff"></div></div>
+              <div class="bar"><div style="width:${Math.max(0, f.morale)}%;background:${moraleColor(f.morale)}"></div></div></div>`,
+            )
+            .join('')}</div>`;
+      } else if (insp && !insp.removed) {
+        const seen = insp.visible[0];
+        const ls = insp.lastSeen[0];
+        const n = seen ? insp.displayShips(per) : ls ? ls.count * per : 0;
+        const form = seen ? insp.form().name : ls ? SF.FORMATIONS[ls.formation].name : '?';
+        html = `<h3 style="color:#ff6a5a">${esc(insp.name)} <span class="status">${seen ? (insp.routing ? '패주' : '확인됨') : '접촉 상실'}</span></h3>
+          <div class="meta">추정 전력 <b>${formatNumber(n)}척</b> · 진형 <b>${form}</b><br>
+          적 함대는 공격 명령의 표적으로만 지정할 수 있습니다. 아군 함대를 선택한 뒤 우클릭하세요.</div>`;
+      } else {
+        html = `<h3>지휘</h3><div class="meta">함대를 클릭하거나 드래그해서 선택하세요.<br>
+          <b>우클릭</b> 이동 · <b>우클릭 드래그</b> 이동+방향 · 적에게 <b>우클릭</b> 공격<br>
+          <b>1~4</b> 진형 · <b>Space</b> 일시정지 · <b>F1</b> 조작법</div>`;
+      }
+      if (html !== this.lastInfo) {
+        this.infoEl.innerHTML = html;
+        this.lastInfo = html;
+      }
+      d.classList.toggle('enemy', !sel.length && !!insp);
+      this.cmdsEl.style.display = showCmds ? '' : 'none';
+      this.descEl.style.display = showCmds ? '' : 'none';
+      if (showCmds) {
+        const forms = new Set(sel.map((f) => f.formation));
+        this.cmdsEl.querySelectorAll('[data-form]').forEach((bt) => bt.classList.toggle('active', forms.size === 1 && forms.has(bt.dataset.form)));
+        const hold = sel.every((f) => f.stance === 'hold');
+        this.stanceBtn.innerHTML = (hold ? '방향 고정' : '자동 대응') + '<small>H</small>';
+        this.stanceBtn.classList.toggle('active', hold);
+        const desc = this.hoverDesc || (sel.length === 1 ? `${sel[0].form().name}: ${sel[0].form().desc}` : '');
+        if (this.descEl.textContent !== desc) this.descEl.textContent = desc;
+      }
+    }
+
+    addLog(entry) {
+      const div = document.createElement('div');
+      div.className = 'entry ' + entry.kind;
+      div.dataset.t = entry.t;
+      div.innerHTML = `<span class="t">${formatTime(entry.t)}</span>${esc(entry.text)}`;
+      this.el.log.appendChild(div);
+      while (this.el.log.children.length > 7) this.el.log.removeChild(this.el.log.firstChild);
+    }
+
+    showResult(winner) {
+      const b = this.app.battle;
+      const per = b.perToken;
+      const t = $('result-title');
+      t.textContent = winner === 0 ? '승리' : winner === 1 ? '패배' : '무승부';
+      t.className = winner === 0 ? 'win' : winner === 1 ? 'lose' : '';
+      const count = (side, reason) => b.fleets.filter((f) => f.side === side && f.removedReason === reason).length;
+      const start = (side) => b.fleets.filter((f) => f.side === side).reduce((s, f) => s + f.tokenCount, 0) * per;
+      const row = (label, a, e) => `<tr><td>${label}</td><td class="a">${a}</td><td class="e">${e}</td></tr>`;
+      $('result-body').innerHTML = `
+        <p style="color:#7f93ad;margin-top:0">${esc(b.sc.name)} · 전투 시간 ${formatTime(b.time)}</p>
+        <table class="result-table">
+          <tr><th></th><th class="a">아군</th><th class="e">적군</th></tr>
+          ${row('참전 척수', formatNumber(start(0)), formatNumber(start(1)))}
+          ${row('손실 척수', formatNumber(b.stats.lostShips[0]), formatNumber(b.stats.lostShips[1]))}
+          ${row(`전멸한 ${b.sc.unitWord}`, count(0, 'destroyed'), count(1, 'destroyed'))}
+          ${row('패주·이탈', count(0, 'routed') + b.fleets.filter((f) => f.side === 0 && f.routing && !f.removed).length, count(1, 'routed') + b.fleets.filter((f) => f.side === 1 && f.routing && !f.removed).length)}
+          ${row('질서 있게 철수', count(0, 'withdrawn'), count(1, 'withdrawn'))}
+        </table>`;
+      this.el.result.classList.remove('hidden');
+    }
+  }
+
+  SF.UI = UI;
+})();

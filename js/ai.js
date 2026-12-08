@@ -1,0 +1,173 @@
+// 간단한 함대 지휘 AI. 자기 진영 시야만 사용하고, 명령도 플레이어와 같은 지휘 지연을 거친다.
+var SF = (globalThis.SF = globalThis.SF || {});
+
+(function () {
+  const { dist, angleTo } = SF.util;
+
+  class AI {
+    constructor(battle, side) {
+      this.b = battle;
+      this.side = side;
+      this.timer = 0.8 + side * 0.4;
+      this.mem = new Map(); // fleetId → { key, x, y }
+      const foes = battle.fleets.filter((f) => f.side !== side);
+      this.enemySpawn = centroid(foes);
+    }
+
+    update(dt) {
+      this.timer -= dt;
+      if (this.timer > 0) return;
+      this.timer = 1.5;
+      this.think();
+    }
+
+    known() {
+      const b = this.b;
+      const out = [];
+      for (const e of b.fleets) {
+        if (e.side === this.side || e.removed) continue;
+        if (e.visible[this.side]) out.push({ f: e, x: e.x, y: e.y, vis: true });
+        else {
+          const ls = e.lastSeen[this.side];
+          if (ls && b.time - ls.t < 20) out.push({ f: e, x: ls.x, y: ls.y, vis: false });
+        }
+      }
+      return out;
+    }
+
+    think() {
+      const b = this.b;
+      const mine = b.fleets.filter((f) => f.side === this.side && f.active);
+      if (!mine.length) return;
+      const known = this.known();
+      const groups = new Map();
+      for (const f of mine) {
+        if (!groups.has(f.group)) groups.set(f.group, []);
+        groups.get(f.group).push(f);
+      }
+      for (const [, g] of groups) {
+        const gc = centroid(g);
+        const near = known.filter((k) => dist(k.x, k.y, gc.x, gc.y) < 45);
+        const goal = near.length ? centroid(near) : known.length ? centroid(known) : this.enemySpawn;
+        const dir = angleTo(gc.x, gc.y, goal.x, goal.y);
+        const px = -Math.sin(dir);
+        const py = Math.cos(dir);
+        // 측면 순서 유지: 진행 방향의 수직축에 투영한 순서대로 정렬
+        g.sort((a, c) => a.x * px + a.y * py - (c.x * px + c.y * py));
+        const spacing = Math.max(...g.map((f) => f.width || 4)) + 2;
+        g.forEach((f, i) => {
+          const off = (i - (g.length - 1) / 2) * spacing;
+          this.decide(f, known, gc, goal, dir, off);
+        });
+      }
+    }
+
+    decide(f, known, gc, goal, dir, off) {
+      const b = this.b;
+      if (f.pending.some((p) => p.kind === 'move')) return;
+
+      // 큰 피해 + 낮은 사기 → 철수
+      if (f.strength() < 0.25 && f.morale < 40) {
+        if (!f.order || f.order.type !== 'retreat') this.issue(f, { type: 'retreat' }, 'retreat');
+        return;
+      }
+
+      const near = known.filter((k) => dist(k.x, k.y, f.x, f.y) < 30).sort((a, c) => dist(a.x, a.y, f.x, f.y) - dist(c.x, c.y, f.x, f.y));
+
+      if (!near.length) {
+        // 접촉 없음: 집단 횡대를 유지하며 전진
+        const dGoal = dist(f.x, f.y, goal.x, goal.y);
+        this.wantFormation(f, dGoal > 34 ? 'column' : dGoal < 26 ? 'line' : f.formation);
+        const step = Math.min(8, Math.max(0, dGoal - 12));
+        const tx = gc.x + Math.cos(dir) * step - Math.sin(dir) * off;
+        const ty = gc.y + Math.sin(dir) * step + Math.cos(dir) * off;
+        const p = b.map.nearestWalkable(tx, ty);
+        const m = this.mem.get(f.id);
+        if (!f.order || !m || m.key !== 'advance' || dist(m.x, m.y, p.x, p.y) > 3) {
+          this.issue(f, { type: 'move', x: p.x, y: p.y, finalHeading: dir }, 'advance', p);
+        }
+        return;
+      }
+
+      // 표적 선택: 가깝고, 약하고, 아군이 이미 붙잡고 있는 적을 선호
+      let best = null;
+      let bestScore = Infinity;
+      for (const k of near) {
+        const e = k.f;
+        let score = dist(k.x, k.y, f.x, f.y) + e.strength() * 12;
+        if (e.routing) score += 6;
+        const engagedBy = b.fleets.filter((o) => o.side === this.side && o !== f && !o.removed && o.order && o.order.type === 'attack' && o.order.targetId === e.id).length;
+        score -= Math.min(2, engagedBy) * 4;
+        if (score < bestScore) {
+          bestScore = score;
+          best = k;
+        }
+      }
+      const tgt = best.f;
+      const counts = f.classCounts();
+      const alive = f.aliveCount();
+      const flanker = counts.destroyer.alive > alive / 2 && f.morale > 50;
+
+      if (flanker && best.vis) {
+        // 표적의 옆·뒤로 돌아 들어간다
+        const fx = Math.cos(tgt.heading);
+        const fy = Math.sin(tgt.heading);
+        const sideSign = (f.x - tgt.x) * -fy + (f.y - tgt.y) * fx >= 0 ? 1 : -1;
+        const ax = tgt.x - fx * 5 + -fy * sideSign * (tgt.width / 2 + 4);
+        const ay = tgt.y - fy * 5 + fx * sideSign * (tgt.width / 2 + 4);
+        const p = b.map.nearestWalkable(ax, ay);
+        const dp = dist(f.x, f.y, p.x, p.y);
+        const frontal = Math.abs(SF.util.angleDiff(angleTo(tgt.x, tgt.y, f.x, f.y), tgt.heading)) < Math.PI / 3;
+        if (dp > 6 && frontal) {
+          this.wantFormation(f, 'column');
+          const m = this.mem.get(f.id);
+          if (!m || m.key !== 'flank' || dist(m.x, m.y, p.x, p.y) > 3) this.issue(f, { type: 'move', x: p.x, y: p.y }, 'flank', p);
+          return;
+        }
+        this.wantFormation(f, 'wedge');
+        this.attack(f, tgt);
+        return;
+      }
+
+      // 전열 함대: 측후방을 맞고 있으면 방원진, 아니면 횡대로 공격
+      const recentlyFlanked = b.time - f.lastFlankHit < 3;
+      const threats = near.filter((k) => dist(k.x, k.y, f.x, f.y) < 12).length;
+      if (recentlyFlanked && threats >= 2 && f.strength() < 0.6) this.wantFormation(f, 'circle');
+      else if (f.formation === 'circle' && b.time - f.lastFlankHit > 8) this.wantFormation(f, 'line');
+      else if (f.formation === 'column' && dist(f.x, f.y, tgt.x, tgt.y) < 26) this.wantFormation(f, 'line');
+      this.attack(f, tgt);
+    }
+
+    attack(f, tgt) {
+      const m = this.mem.get(f.id);
+      if (f.order && f.order.type === 'attack' && f.order.targetId === tgt.id) return;
+      if (m && m.key === 'attack:' + tgt.id && f.order) return;
+      this.issue(f, { type: 'attack', targetId: tgt.id }, 'attack:' + tgt.id);
+    }
+
+    wantFormation(f, id) {
+      if (f.formation === id || f.reformTimer > 0) return;
+      if (f.pending.some((p) => p.kind === 'formation')) return;
+      this.b.order(f, { type: 'formation', formation: id });
+    }
+
+    issue(f, order, key, p) {
+      this.b.order(f, order);
+      this.mem.set(f.id, { key, x: p ? p.x : f.x, y: p ? p.y : f.y });
+    }
+  }
+
+  function centroid(list) {
+    if (!list.length) return { x: 0, y: 0 };
+    let x = 0;
+    let y = 0;
+    for (const o of list) {
+      x += o.x;
+      y += o.y;
+    }
+    return { x: x / list.length, y: y / list.length };
+  }
+
+  SF.AI = AI;
+  SF.centroid = centroid;
+})();

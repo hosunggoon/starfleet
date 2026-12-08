@@ -1,0 +1,10 @@
+{
+  "name": "starfleet",
+  "version": "0.1.0",
+  "private": true,
+  "description": "실시간 함대전 웹게임 프로토타입 (HTML5 Canvas + 순수 JavaScript)",
+  "scripts": {
+    "test": "node tools/sim-test.js",
+    "build": "node tools/build-single.js"
+  }
+}
