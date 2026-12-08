@@ -35,6 +35,8 @@
       </div>
     </header>
 
+    <div id="perf" class="hud panel hidden"></div>
+
     <div id="pause-banner" class="hidden">일시정지 — 명령을 내리고 <kbd>Space</kbd>로 재개</div>
 
     <!-- 전투 로그 -->
@@ -55,6 +57,10 @@
         <h1>STARFLEET</h1>
         <p class="subtitle">실시간 함대전 프로토타입 · 함대 단위 지휘 · 진형과 측면이 승패를 가른다</p>
         <div id="scenario-list"></div>
+        <div class="stress">
+          <div class="stress-head"><b>성능 시험</b><span>양쪽 모두 AI가 지휘하는 관전 모드. 성능 표시창(<kbd>P</kbd>)이 켜진 채 시작합니다.</span></div>
+          <div id="stress-list"></div>
+        </div>
         <div class="menu-foot">
           <button id="btn-help2" class="ghost">조작법 보기</button>
           <span class="hint">전투는 일시정지 상태로 시작합니다. 배치를 살핀 뒤 <kbd>Space</kbd>.</span>
@@ -109,6 +115,7 @@
               <dt>F</dt><dd>선택 함대로 카메라 이동</dd>
               <dt>Space</dt><dd>일시정지 (정지 중에도 명령 가능)</dd>
               <dt>- / =</dt><dd>배속 낮추기·높이기</dd>
+              <dt>P</dt><dd>성능 표시창 (FPS·시뮬레이션·렌더링 시간)</dd>
             </dl>
             <h3>전투 규칙 요약</h3>
             <ul>

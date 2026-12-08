@@ -240,4 +240,61 @@ var SF = (globalThis.SF = globalThis.SF || {});
       ],
     },
   ];
+
+  // ── 성능 시험(관전) 시나리오 생성기 ─────────────────────
+  // total: 양쪽 합계 척수(기호 1개 = 1척). 20척짜리 함대를 8개씩 세로 줄로 세운다.
+  SF.STRESS_SIZES = [200, 500, 1000, 2000, 4000];
+  SF.makeStressScenario = function (total) {
+    const perSide = Math.max(20, Math.round(total / 2));
+    const fleetSize = 20;
+    const nFleets = Math.ceil(perSide / fleetSize);
+    const perCol = Math.min(nFleets, 8);
+    const cols = Math.ceil(nFleets / perCol);
+    const rowGap = 11;
+    const colGap = 9;
+    const mapH = Math.max(40, perCol * rowGap + 12);
+    const depth = (cols - 1) * colGap;
+    const mapW = Math.round(2 * (10 + depth) + 46);
+    const y0 = (mapH - perCol * rowGap) / 2 + rowGap / 2;
+    const fleets = [];
+    for (let side = 0; side < 2; side++) {
+      let left = perSide;
+      for (let i = 0; i < nFleets; i++) {
+        const n = Math.min(fleetSize, left);
+        left -= n;
+        const col = Math.floor(i / perCol);
+        const row = i % perCol;
+        const bb = Math.round(n * 0.25);
+        const ca = Math.round(n * 0.35);
+        fleets.push({
+          side,
+          name: (side ? '적 ' : '') + (i + 1) + '함대',
+          x: side === 0 ? 10 + depth - col * colGap : mapW - 10 - depth + col * colGap,
+          y: y0 + row * rowGap,
+          heading: side === 0 ? E : W,
+          comp: comp(bb, ca, n - bb - ca),
+          morale: 80,
+          group: 'c' + col,
+        });
+      }
+    }
+    return {
+      id: 'stress-' + total,
+      name: `성능 시험 ${total.toLocaleString('ko-KR')}척`,
+      scale: '관전 · 기호 1개 = 1척',
+      desc: '양쪽 모두 AI가 지휘합니다.',
+      mapW,
+      mapH,
+      seed: 77,
+      shipsPerToken: 1,
+      unitWord: '함대',
+      spectate: true,
+      terrain: [
+        { type: 'asteroid', x: mapW / 2, y: mapH * 0.22, r: Math.max(5, mapH * 0.12) },
+        { type: 'nebula', x: mapW / 2, y: mapH * 0.78, r: Math.max(5, mapH * 0.13) },
+        { type: 'planet', x: mapW / 2, y: mapH / 2, r: 3 },
+      ],
+      fleets,
+    };
+  };
 })();

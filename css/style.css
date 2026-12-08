@@ -403,6 +403,46 @@ button.icon {
   cursor: pointer;
 }
 
+/* ── 성능 표시창 ───────────────────── */
+#perf {
+  top: 48px;
+  left: 10px;
+  padding: 8px 10px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  pointer-events: none;
+  min-width: 270px;
+}
+#perf .big {
+  font-size: 15px;
+  font-weight: 700;
+}
+#perf .ok {
+  color: var(--good);
+}
+#perf .mid {
+  color: var(--warn);
+}
+#perf .low {
+  color: var(--bad);
+}
+#perf .dim {
+  color: var(--dim);
+}
+#perf .split {
+  display: flex;
+  height: 6px;
+  margin: 3px 0 2px;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 3px;
+  overflow: hidden;
+}
+#perf .split i {
+  display: block;
+  height: 100%;
+}
+
 /* ── 오버레이 ─────────────────────── */
 .overlay {
   position: fixed;
@@ -480,6 +520,30 @@ button.icon {
 }
 .scn .ft .e {
   color: var(--enemy);
+}
+.stress {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--panel-edge);
+}
+.stress-head {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.stress-head span {
+  color: var(--dim);
+  font-size: 12px;
+}
+#stress-list {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+#stress-list button {
+  font-family: var(--mono);
 }
 .menu-foot {
   margin-top: 20px;
@@ -594,6 +658,9 @@ button.icon {
     width: 220px;
   }
   #pause-banner {
+    top: 146px;
+  }
+  #perf {
     top: 146px;
   }
   #detail {

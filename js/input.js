@@ -215,6 +215,9 @@ var SF = (globalThis.SF = globalThis.SF || {});
         case 'KeyF':
           app.focusSelection();
           break;
+        case 'KeyP':
+          app.togglePerf();
+          break;
         case 'KeyA':
           if (ctrl) {
             e.preventDefault();

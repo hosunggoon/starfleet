@@ -71,6 +71,15 @@ var SF = (globalThis.SF = globalThis.SF || {});
         btn.addEventListener('click', () => this.app.start(sc.id));
         list.appendChild(btn);
       }
+      const sl = $('stress-list');
+      sl.innerHTML = '';
+      for (const n of SF.STRESS_SIZES) {
+        const btn = document.createElement('button');
+        btn.textContent = formatNumber(n) + '척';
+        btn.title = `양쪽 ${formatNumber(n / 2)}척씩, 20척 함대 ${Math.ceil(n / 2 / 20)}개씩`;
+        btn.addEventListener('click', () => this.app.start('stress-' + n));
+        sl.appendChild(btn);
+      }
     }
 
     bindButtons() {
@@ -330,6 +339,44 @@ var SF = (globalThis.SF = globalThis.SF || {});
         const desc = this.hoverDesc || (sel.length === 1 ? `${sel[0].form().name}: ${sel[0].form().desc}` : '');
         if (this.descEl.textContent !== desc) this.descEl.textContent = desc;
       }
+    }
+
+    // 성능 표시창(app.perf의 측정값을 0.25초마다 표시)
+    updatePerf(p) {
+      const el = $('perf');
+      const show = p.show && !!this.app.battle && this.el.menu.classList.contains('hidden');
+      el.classList.toggle('hidden', !show);
+      if (!show) return;
+      const b = this.app.battle;
+      const n = p.count;
+      if (!n) return;
+      const arr = [];
+      for (let i = 0; i < n; i++) arr.push(p.intervals[(p.idx - 1 - i + 240) % 120]);
+      const recent = arr.slice(0, 60);
+      const avgMs = recent.reduce((a, c) => a + c, 0) / recent.length;
+      const worstMs = Math.max(...arr);
+      const drops = arr.filter((v) => v > 25).length;
+      const fps = 1000 / avgMs;
+      const low = 1000 / worstMs;
+      const cls = (f) => (f >= 50 ? 'ok' : f >= 30 ? 'mid' : 'low');
+      let ships = 0;
+      let fleets = 0;
+      for (const f of b.fleets) {
+        if (f.removed) continue;
+        fleets++;
+        ships += f.aliveCount();
+      }
+      const pct = (v) => Math.min(100, (100 * v) / avgMs).toFixed(1) + '%';
+      const speed = this.app.paused ? '정지' : this.app.speed + '×';
+      el.innerHTML = `
+        <div><span class="big ${cls(fps)}">${fps.toFixed(1)}</span> FPS 평균 · 최저 <span class="${cls(low)}">${low.toFixed(1)}</span> <span class="dim">(최근 2초)</span></div>
+        <div>끊긴 프레임(25ms 초과) <b class="${drops ? (drops > 6 ? 'low' : 'mid') : 'ok'}">${drops}</b>회 / 최근 ${n}프레임</div>
+        <div class="split"><i style="width:${pct(p.sim)};background:#ffc34d"></i><i style="width:${pct(p.render)};background:#5fb4ff"></i><i style="width:${pct(p.ui)};background:#6fe3a1"></i></div>
+        <div><span style="color:#ffc34d">■</span> 시뮬 ${p.sim.toFixed(1)}ms <span class="dim">(${p.simStep.toFixed(2)}ms × ${p.steps.toFixed(1)}스텝)</span></div>
+        <div><span style="color:#5fb4ff">■</span> 렌더 ${p.render.toFixed(1)}ms <span class="dim">(그리기 명령)</span> · <span style="color:#6fe3a1">■</span> HUD ${p.ui.toFixed(1)}ms</div>
+        <div><span class="dim">■</span> 나머지 ${Math.max(0, avgMs - p.sim - p.render - p.ui).toFixed(1)}ms <span class="dim">(브라우저 래스터·합성 또는 화면 주기 대기) / 프레임 ${avgMs.toFixed(1)}ms</span></div>
+        <div class="dim">함선 ${formatNumber(ships)} · 함대 ${fleets} · 빔 ${b.effects.beams.length} · 폭발 ${b.effects.booms.length} · ${speed}</div>
+        ${performance.now() - p.behindAt < 2000 ? '<div class="low">⚠ 시뮬레이션이 실시간을 못 따라가 느리게 재생 중</div>' : ''}`;
     }
 
     addLog(entry) {

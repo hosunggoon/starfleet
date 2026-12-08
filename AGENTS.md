@@ -6,3 +6,4 @@
 - 밸런스 수치는 `js/data.js`에 모읍니다. 코드에 숫자를 흩뿌리지 않습니다.
 - 스크립트 파일을 추가하면 `index.html`의 로드 순서와(시뮬레이션 계층이면) `tools/sim-test.js`의 `SIM_FILES`도 함께 고칩니다.
 - 규칙이나 수치를 바꾸면 `node tools/sim-test.js`를 돌리고, 바뀐 규칙은 `docs/DESIGN.md`에 반영합니다.
+- 성능에 영향을 주는 변경(렌더링·시뮬레이션 루프)은 `node tools/bench.js`와 브라우저 성능 시험(`?stress=2000`, `P`)으로 전후를 비교하고, 결과는 환경과 함께 `docs/PERFORMANCE.md`에 남깁니다.

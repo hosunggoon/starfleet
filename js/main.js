@@ -21,14 +21,16 @@ var SF = (globalThis.SF = globalThis.SF || {});
       this.pings = [];
       this.acc = 0;
       this.last = performance.now();
+      this.perf = { show: false, intervals: new Float64Array(120), idx: 0, count: 0, sim: 0, simStep: 0, steps: 0, render: 0, ui: 0, behindAt: -1e9, timer: 0 };
       this.input = new SF.Input(this);
       this.ui = new SF.UI(this);
       window.addEventListener('resize', () => this.renderer.resize());
       requestAnimationFrame((t) => this.frame(t));
 
-      // 테스트·공유용: ?scenario=pitched&run=1&speed=2
+      // 테스트·공유용: ?scenario=pitched&run=1&speed=2, ?stress=1000
       const q = new URLSearchParams(location.search);
-      if (q.get('scenario')) {
+      if (q.get('stress')) this.start('stress-' + (Number(q.get('stress')) || 1000));
+      else if (q.get('scenario')) {
         this.start(q.get('scenario'));
         if (q.get('speed')) this.speed = Number(q.get('speed')) || 1;
         if (q.get('run') === '1') this.paused = false;
@@ -40,9 +42,11 @@ var SF = (globalThis.SF = globalThis.SF || {});
     }
 
     start(id) {
-      const sc = SF.SCENARIOS.find((s) => s.id === id) || SF.SCENARIOS[0];
+      let sc;
+      if (String(id).startsWith('stress-')) sc = SF.makeStressScenario(Number(id.slice(7)) || 1000);
+      else sc = SF.SCENARIOS.find((s) => s.id === id) || SF.SCENARIOS[0];
       this.scenarioId = sc.id;
-      this.battle = new SF.Battle(sc);
+      this.battle = new SF.Battle(sc, { aiPlayer: !!sc.spectate });
       this.selection.clear();
       this.inspectId = null;
       this.hoverId = null;
@@ -57,7 +61,21 @@ var SF = (globalThis.SF = globalThis.SF || {});
       this.ui.onBattleStart();
       this.renderer.resize(); // HUD가 보이게 된 뒤 미니맵 크기를 다시 잰다
       this.renderer.setBattle(this.battle);
-      this.battle.log(`${sc.name} — 전투 준비. 배치를 확인하고 Space로 시작하세요`, 'info');
+      if (sc.spectate) {
+        this.paused = false;
+        this.perf.show = true;
+        this.battle.log(`${sc.name} — 관전 모드. 양쪽 모두 AI가 지휘합니다`, 'info');
+      } else {
+        this.battle.log(`${sc.name} — 전투 준비. 배치를 확인하고 Space로 시작하세요`, 'info');
+      }
+      this.perf.count = 0;
+      this.perf.timer = 0;
+    }
+
+    togglePerf() {
+      this.perf.show = !this.perf.show;
+      this.perf.timer = 0;
+      this.ui.updatePerf(this.perf);
     }
 
     selectedFleets() {
@@ -183,24 +201,48 @@ var SF = (globalThis.SF = globalThis.SF || {});
     }
 
     frame(now) {
-      const real = Math.min(0.1, (now - this.last) / 1000);
+      const p = this.perf;
+      const interval = now - this.last;
+      const real = Math.min(0.1, interval / 1000);
       this.last = now;
+      p.intervals[p.idx] = interval;
+      p.idx = (p.idx + 1) % 120;
+      p.count = Math.min(120, p.count + 1);
       this.input.update(real);
       const b = this.battle;
+      const t0 = performance.now();
+      let n = 0;
       if (b && !this.paused && !b.over && !this.overlayOpen()) {
         this.acc += real * this.speed;
-        let n = 0;
         while (this.acc >= DT && n < 16) {
           b.step(DT);
           this.acc -= DT;
           n++;
         }
-        if (n >= 16) this.acc = 0;
+        if (n >= 16) {
+          this.acc = 0;
+          p.behindAt = now;
+        }
       }
-      for (const p of this.pings) p.life -= real;
-      this.pings = this.pings.filter((p) => p.life > 0);
+      const t1 = performance.now();
+      for (const pg of this.pings) pg.life -= real;
+      this.pings = this.pings.filter((pg) => pg.life > 0);
       this.renderer.draw(this);
+      const t2 = performance.now();
       if (b) this.ui.tick(real);
+      const t3 = performance.now();
+      // 지수 이동 평균
+      const k = 0.1;
+      p.sim += (t1 - t0 - p.sim) * k;
+      p.render += (t2 - t1 - p.render) * k;
+      p.ui += (t3 - t2 - p.ui) * k;
+      p.steps += (n - p.steps) * k;
+      if (n > 0) p.simStep += ((t1 - t0) / n - p.simStep) * k;
+      p.timer -= real;
+      if (p.timer <= 0) {
+        p.timer = 0.25;
+        this.ui.updatePerf(p);
+      }
       requestAnimationFrame((t) => this.frame(t));
     }
   }
