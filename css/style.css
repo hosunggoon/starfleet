@@ -572,3 +572,48 @@ button.icon {
     width: 120px;
   }
 }
+
+@media (max-width: 1000px) {
+  .brand,
+  .tb-scale {
+    display: none;
+  }
+  #roster {
+    left: 10px;
+    right: 10px;
+    top: 48px;
+    bottom: auto;
+    transform: none;
+    max-width: none;
+  }
+  .card {
+    width: 100px;
+  }
+  #log {
+    top: 186px;
+    width: 220px;
+  }
+  #pause-banner {
+    top: 146px;
+  }
+  #detail {
+    width: 290px;
+  }
+  #minimap {
+    width: 160px;
+    height: 100px;
+  }
+}
+@media (max-width: 640px) {
+  .forcebar,
+  .force.enemy,
+  .force.ally {
+    display: none;
+  }
+  #log {
+    display: none;
+  }
+  #minimap {
+    display: none;
+  }
+}

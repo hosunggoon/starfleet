@@ -56,13 +56,13 @@ var SF = (globalThis.SF = globalThis.SF || {});
       this.battle = b;
       this.buildTerrain();
       this.buildMiniTerrain();
-      this.fit();
-      // 아군 쪽으로 약간 치우쳐 시작
-      const allies = b.fleets.filter((f) => f.side === 0);
-      const c = SF.centroid(allies);
-      this.cam.x = (this.cam.x + c.x) / 2;
-      this.cam.y = (this.cam.y + c.y) / 2;
-      this.cam.zoom = Math.max(this.cam.zoom, this.fitZoom() * 1.25);
+      // 전장 전체가 HUD(상단 바·하단 카드)에 가리지 않게 보이도록 시작
+      const m = b.map;
+      const top = this.W <= 1000 ? 140 : 44;
+      const bottom = 100;
+      this.cam.zoom = Math.min(this.W / m.w, (this.H - top - bottom) / m.h) * 0.96;
+      this.cam.x = m.w / 2;
+      this.cam.y = m.h / 2 - (top - bottom) / (2 * this.cam.zoom);
       this.clampCam();
     }
 

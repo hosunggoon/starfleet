@@ -54,8 +54,9 @@ var SF = (globalThis.SF = globalThis.SF || {});
         else if (type === 'end') setTimeout(() => this.battle && this.battle.over && this.ui.showResult(payload), 1500);
         else if ((type === 'destroyed' || type === 'withdrawn') && payload.side === 0) this.selection.delete(payload.id);
       });
-      this.renderer.setBattle(this.battle);
       this.ui.onBattleStart();
+      this.renderer.resize(); // HUD가 보이게 된 뒤 미니맵 크기를 다시 잰다
+      this.renderer.setBattle(this.battle);
       this.battle.log(`${sc.name} — 전투 준비. 배치를 확인하고 Space로 시작하세요`, 'info');
     }
 
