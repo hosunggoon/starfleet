@@ -19,6 +19,17 @@ var SF = (globalThis.SF = globalThis.SF || {});
     if (f.morale < SF.RULES.moraleWaver || f.reformTimer > 0) return 'warn';
     return '';
   }
+  // 함종 기호 SVG(범례·상세 패널용). 렌더러와 같은 SF.SHIP_SHAPES를 쓴다.
+  function shipIcon(cls, color, h) {
+    const sh = SF.SHIP_SHAPES[cls];
+    const k = SF.SHIP_CLASSES[cls].size;
+    const pts = sh.pts.map(([x, y]) => `${(x * k).toFixed(3)},${(y * k).toFixed(3)}`).join(' ');
+    const height = h || 11;
+    const style = sh.fill ? `fill="${color}"` : `fill="${color}" fill-opacity="0.22" stroke="${color}" stroke-width="0.12" stroke-linejoin="round"`;
+    return `<svg class="ship-ico" width="${Math.round(height * 1.8)}" height="${height}" viewBox="-0.85 -0.5 1.9 1" aria-hidden="true"><polygon points="${pts}" ${style}/></svg>`;
+  }
+  SF.shipIcon = shipIcon;
+
   function esc(s) {
     return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   }
@@ -49,6 +60,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
         help: $('help'),
       };
       this.buildScenarioList();
+      this.buildLegend();
       this.buildDetail();
       this.bindButtons();
     }
@@ -111,6 +123,20 @@ var SF = (globalThis.SF = globalThis.SF || {});
         sl.appendChild(btn);
       }
       relabel();
+    }
+
+    // 조작법 화면의 함선 기호 범례
+    buildLegend() {
+      const el = $('legend');
+      if (!el) return;
+      const desc = {
+        battleship: '느리고 단단함 · 사거리 10칸 · 한 방이 큼',
+        cruiser: '균형형 · 사거리 8칸',
+        destroyer: '빠르고 연사 · 사거리 6칸 · 우회·측면 공격용',
+      };
+      el.innerHTML =
+        SF.CLASS_ORDER.map((c) => `<div class="lg">${shipIcon(c, '#5fb4ff', 16)}${shipIcon(c, '#ff6a5a', 16)}<b>${SF.SHIP_CLASSES[c].name}</b><span>${desc[c]}</span></div>`).join('') +
+        `<div class="lg"><svg class="ship-ico" width="29" height="16" viewBox="-0.85 -0.5 1.9 1" aria-hidden="true"><circle cx="0" cy="0" r="0.42" fill="none" stroke="#5fb4ff" stroke-width="0.07"/><polygon points="0.6,0 -0.3,0.25 -0.3,-0.25" fill="#5fb4ff"/></svg><span style="width:29px"></span><b>기함</b><span>고리 표시 · 격침되면 사기 −20, 지휘 지연 +1.5초</span></div>`;
     }
 
     bindButtons() {
@@ -329,7 +355,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
             <div class="bar"><div style="width:${Math.max(0, f.morale)}%;background:${moraleColor(f.morale)}"></div></div></div>
           <div class="meta">진형 <b>${f.form().name}</b>${f.reformTimer > 0 ? ` (재편 ${f.reformTimer.toFixed(1)}초)` : ''}
             · 기함 <b>${f.flagshipLost ? '격침' : '건재'}</b> · 지휘 지연 <b>${f.commandDelay().toFixed(1)}초</b>${f.veteran ? ' · <b>정예</b>' : ''}<br>
-            ${SF.CLASS_ORDER.filter((c) => cc[c].total).map((c) => `${SF.SHIP_CLASSES[c].name} <b>${cc[c].alive}</b>/${cc[c].total}`).join(' · ')}</div>`;
+            ${SF.CLASS_ORDER.filter((c) => cc[c].total).map((c) => `<span class="cls">${shipIcon(c, '#5fb4ff')}${SF.SHIP_CLASSES[c].name} <b>${cc[c].alive}</b>/${cc[c].total}</span>`).join(' ')}</div>`;
       } else if (sel.length > 1) {
         showCmds = true;
         const ships = sel.reduce((s, f) => s + f.displayShips(per), 0);

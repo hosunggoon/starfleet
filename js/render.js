@@ -15,6 +15,54 @@ var SF = (globalThis.SF = globalThis.SF || {});
   function rgba(c, a) {
     return `rgba(${c[0]},${c[1]},${c[2]},${a})`;
   }
+  // 함선용: 투명도를 0.05 단위로 묶어 색 문자열을 재사용(매 프레임 문자열 생성 줄이기)
+  const colorCache = new Map();
+  function rgbaq(c, a) {
+    const q = Math.max(0, Math.min(20, Math.round(a * 20)));
+    const key = ((c[0] << 16) | (c[1] << 8) | c[2]) * 32 + q;
+    let v = colorCache.get(key);
+    if (!v) {
+      v = `rgba(${c[0]},${c[1]},${c[2]},${q / 20})`;
+      colorCache.set(key, v);
+    }
+    return v;
+  }
+
+  // 함종별 기호 모양. 좌표 단위는 기호 크기 L, +x가 뱃머리(진행 방향). UI 범례도 이 정의를 쓴다.
+  //   전함: 길고 두꺼운 선체(뭉툭한 선미 + 포탑 표시) / 순양함: 마름모 / 구축함: 가는 화살(윤곽선)
+  SF.SHIP_SHAPES = {
+    battleship: {
+      pts: [
+        [0.95, 0],
+        [0.5, 0.32],
+        [-0.62, 0.32],
+        [-0.72, 0.18],
+        [-0.72, -0.18],
+        [-0.62, -0.32],
+        [0.5, -0.32],
+      ],
+      fill: true,
+      turrets: [0.28, -0.28],
+    },
+    cruiser: {
+      pts: [
+        [0.9, 0],
+        [0.05, 0.4],
+        [-0.7, 0],
+        [0.05, -0.4],
+      ],
+      fill: true,
+    },
+    destroyer: {
+      pts: [
+        [0.95, 0],
+        [-0.6, 0.3],
+        [-0.3, 0],
+        [-0.6, -0.3],
+      ],
+      fill: false,
+    },
+  };
   function moraleColor(m) {
     return m > 60 ? '#6fe3a1' : m > 30 ? '#ffc34d' : '#ff6a5a';
   }
@@ -471,10 +519,12 @@ var SF = (globalThis.SF = globalThis.SF || {});
 
         // 함선 기호
         const flashOn = b.time - f.lastFlankHit < 0.6 && mine;
+        const hc = Math.cos(f.heading);
+        const hs = Math.sin(f.heading);
         for (const s of f.ships) {
           if (!s.alive) continue;
           const p = this.w2s(s.x, s.y);
-          this.drawShip(ctx, p.x, p.y, f.heading, s, col, z, f.routing, flashOn);
+          this.drawShip(ctx, p.x, p.y, hc, hs, s, col, z, f.routing, flashOn);
         }
 
         // 이름표
@@ -526,40 +576,50 @@ var SF = (globalThis.SF = globalThis.SF || {});
       ctx.stroke();
     }
 
-    drawShip(ctx, x, y, heading, s, col, z, routing, flankFlash) {
-      const L = Math.max(3.2, s.def.size * 0.5 * z);
-      const W = L * 0.55;
+    // 함선 기호 하나. 변환 행렬 대신 꼭짓점을 직접 돌려 계산한다(save/restore 비용 절약).
+    drawShip(ctx, x, y, hc, hs, s, col, z, routing, flankFlash) {
+      const shape = SF.SHIP_SHAPES[s.cls];
+      const size = s.def.size;
+      const L = Math.max(2.2 + 2.6 * size, size * 0.5 * z);
       const hpf = Math.max(0, s.hp) / s.maxHp;
-      const alpha = 0.45 + 0.55 * hpf;
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(heading);
-      ctx.beginPath();
-      ctx.moveTo(L, 0);
-      ctx.lineTo(-L * 0.6, -W);
-      ctx.lineTo(-L * 0.25, 0);
-      ctx.lineTo(-L * 0.6, W);
-      ctx.closePath();
+      const alpha = (0.45 + 0.55 * hpf) * (routing ? 0.6 : 1);
       const c = s.flash > 0 ? [255, 255, 255] : flankFlash ? [255, 195, 77] : col;
-      if (s.cls === 'destroyer') {
-        ctx.strokeStyle = rgba(c, alpha);
-        ctx.lineWidth = Math.max(1, L * 0.18);
-        ctx.stroke();
-      } else {
-        ctx.fillStyle = rgba(c, alpha * (routing ? 0.6 : 1));
-        ctx.fill();
-        if (s.cls === 'battleship') {
-          ctx.strokeStyle = 'rgba(5,10,20,0.7)';
-          ctx.lineWidth = Math.max(0.8, L * 0.1);
-          ctx.beginPath();
-          ctx.moveTo(-L * 0.1, -W * 0.45);
-          ctx.lineTo(-L * 0.1, W * 0.45);
-          ctx.stroke();
-        }
+      const pts = shape.pts;
+      ctx.beginPath();
+      for (let i = 0; i < pts.length; i++) {
+        const px = pts[i][0] * L;
+        const py = pts[i][1] * L;
+        const X = x + hc * px - hs * py;
+        const Y = y + hs * px + hc * py;
+        if (i === 0) ctx.moveTo(X, Y);
+        else ctx.lineTo(X, Y);
       }
-      ctx.restore();
+      ctx.closePath();
+      if (shape.fill) {
+        ctx.fillStyle = rgbaq(c, alpha);
+        ctx.fill();
+        // 확대했을 때만 전함 포탑 표시
+        if (shape.turrets && L >= 6) {
+          ctx.fillStyle = 'rgba(5,10,20,0.65)';
+          const r = L * 0.11;
+          ctx.beginPath();
+          for (const t of shape.turrets) {
+            const X = x + hc * t * L;
+            const Y = y + hs * t * L;
+            ctx.moveTo(X + r, Y);
+            ctx.arc(X, Y, r, 0, Math.PI * 2);
+          }
+          ctx.fill();
+        }
+      } else {
+        ctx.fillStyle = rgbaq(c, alpha * 0.22);
+        ctx.fill();
+        ctx.strokeStyle = rgbaq(c, alpha);
+        ctx.lineWidth = Math.max(1, L * 0.16);
+        ctx.stroke();
+      }
       if (s.flagship) {
-        ctx.strokeStyle = rgba(col, 0.9);
+        ctx.strokeStyle = rgbaq(col, 0.9);
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.arc(x, y, L + 2.5, 0, Math.PI * 2);

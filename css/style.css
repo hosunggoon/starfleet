@@ -325,6 +325,27 @@ button.icon {
   border-color: rgba(255, 106, 90, 0.35);
 }
 
+.ship-ico {
+  display: inline-block;
+  vertical-align: -1px;
+  margin-right: 3px;
+}
+#detail .meta .cls {
+  white-space: nowrap;
+  margin-right: 8px;
+}
+#legend .lg {
+  display: grid;
+  grid-template-columns: 29px 29px 52px 1fr;
+  align-items: center;
+  gap: 4px;
+  margin: 3px 0;
+}
+#legend .lg span {
+  color: var(--dim);
+  font-size: 12px;
+}
+
 /* ── 함대 카드 ────────────────────── */
 #roster {
   bottom: 10px;
