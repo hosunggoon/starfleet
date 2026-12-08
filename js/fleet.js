@@ -480,18 +480,20 @@ var SF = (globalThis.SF = globalThis.SF || {});
     const out = [];
     if (n <= 0) return out;
     if (formation === 'line') {
-      const rows = n <= 6 ? 1 : 2;
-      const cols = Math.ceil(n / rows);
+      // 24척까지는 1~2열, 그보다 큰 함대는 정면 16척 안팎의 여러 열로 두껍게
+      const want = n <= 6 ? 1 : n <= 24 ? 2 : Math.ceil(n / 16);
+      const cols = Math.ceil(n / want);
+      const rows = Math.ceil(n / cols);
       for (let i = 0; i < n; i++) {
         const r = Math.floor(i / cols);
         const inRow = r === rows - 1 ? n - cols * (rows - 1) : cols;
         const c = i - r * cols;
-        const fx = rows === 1 ? 0 : r === 0 ? sp * 0.5 : -sp * 0.5;
+        const fx = ((rows - 1) / 2 - r) * sp;
         const fy = (c - (inRow - 1) / 2) * sp;
         out.push({ fx, fy });
       }
     } else if (formation === 'column') {
-      const cols = n <= 4 ? 1 : 2;
+      const cols = n <= 4 ? 1 : n <= 32 ? 2 : Math.ceil(Math.sqrt(n / 4));
       const rows = Math.ceil(n / cols);
       for (let i = 0; i < n; i++) {
         const r = Math.floor(i / cols);

@@ -242,19 +242,30 @@ var SF = (globalThis.SF = globalThis.SF || {});
   ];
 
   // ── 성능 시험(관전) 시나리오 생성기 ─────────────────────
-  // total: 양쪽 합계 척수(기호 1개 = 1척). 20척짜리 함대를 8개씩 세로 줄로 세운다.
+  // total: 양쪽 합계 척수(기호 1개 = 1척). fleetSize: 함대 하나의 함선 수.
+  // 함대는 세로 줄로 세우고, 함대 크기에 맞춰 간격과 맵 크기를 정한다.
   SF.STRESS_SIZES = [200, 500, 1000, 2000, 4000];
-  SF.makeStressScenario = function (total) {
-    const perSide = Math.max(20, Math.round(total / 2));
-    const fleetSize = 20;
+  SF.STRESS_FLEET_SIZES = [20, 50, 100];
+  SF.makeStressScenario = function (total, fleetSize) {
+    fleetSize = Math.max(4, Math.round(fleetSize || 20));
+    const perSide = Math.max(fleetSize, Math.round(total / 2));
     const nFleets = Math.ceil(perSide / fleetSize);
-    const perCol = Math.min(nFleets, 8);
+    // 횡대 기준 정면 폭·깊이
+    const slots = SF.formationSlots('line', fleetSize);
+    let w = 0;
+    let dpt = 0;
+    for (const s of slots) {
+      w = Math.max(w, Math.abs(s.fy) * 2);
+      dpt = Math.max(dpt, Math.abs(s.fx) * 2);
+    }
+    const rowGap = Math.max(11, w + 3);
+    const colGap = Math.max(9, dpt + 6);
+    const perCol = Math.min(nFleets, Math.max(1, Math.floor(92 / rowGap)));
     const cols = Math.ceil(nFleets / perCol);
-    const rowGap = 11;
-    const colGap = 9;
-    const mapH = Math.max(40, perCol * rowGap + 12);
+    const mapH = Math.max(40, Math.ceil(perCol * rowGap + 12));
     const depth = (cols - 1) * colGap;
-    const mapW = Math.round(2 * (10 + depth) + 46);
+    const edge = 6 + dpt;
+    const mapW = Math.round(2 * (edge + depth) + 46);
     const y0 = (mapH - perCol * rowGap) / 2 + rowGap / 2;
     const fleets = [];
     for (let side = 0; side < 2; side++) {
@@ -269,7 +280,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
         fleets.push({
           side,
           name: (side ? '적 ' : '') + (i + 1) + '함대',
-          x: side === 0 ? 10 + depth - col * colGap : mapW - 10 - depth + col * colGap,
+          x: side === 0 ? edge + depth - col * colGap : mapW - edge - depth + col * colGap,
           y: y0 + row * rowGap,
           heading: side === 0 ? E : W,
           comp: comp(bb, ca, n - bb - ca),
@@ -279,8 +290,8 @@ var SF = (globalThis.SF = globalThis.SF || {});
       }
     }
     return {
-      id: 'stress-' + total,
-      name: `성능 시험 ${total.toLocaleString('ko-KR')}척`,
+      id: 'stress-' + total + '-' + fleetSize,
+      name: `성능 시험 ${total.toLocaleString('ko-KR')}척 · 함대당 ${fleetSize}척`,
       scale: '관전 · 기호 1개 = 1척',
       desc: '양쪽 모두 AI가 지휘합니다.',
       mapW,

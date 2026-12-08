@@ -27,9 +27,9 @@ var SF = (globalThis.SF = globalThis.SF || {});
       window.addEventListener('resize', () => this.renderer.resize());
       requestAnimationFrame((t) => this.frame(t));
 
-      // 테스트·공유용: ?scenario=pitched&run=1&speed=2, ?stress=1000
+      // 테스트·공유용: ?scenario=pitched&run=1&speed=2, ?stress=2000&fleet=50
       const q = new URLSearchParams(location.search);
-      if (q.get('stress')) this.start('stress-' + (Number(q.get('stress')) || 1000));
+      if (q.get('stress')) this.start(`stress-${Number(q.get('stress')) || 1000}-${Number(q.get('fleet')) || 20}`);
       else if (q.get('scenario')) {
         this.start(q.get('scenario'));
         if (q.get('speed')) this.speed = Number(q.get('speed')) || 1;
@@ -43,7 +43,10 @@ var SF = (globalThis.SF = globalThis.SF || {});
 
     start(id) {
       let sc;
-      if (String(id).startsWith('stress-')) sc = SF.makeStressScenario(Number(id.slice(7)) || 1000);
+      if (String(id).startsWith('stress-')) {
+        const [, total, size] = String(id).split('-');
+        sc = SF.makeStressScenario(Number(total) || 1000, Number(size) || 20);
+      }
       else sc = SF.SCENARIOS.find((s) => s.id === id) || SF.SCENARIOS[0];
       this.scenarioId = sc.id;
       this.battle = new SF.Battle(sc, { aiPlayer: !!sc.spectate });

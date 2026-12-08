@@ -73,13 +73,44 @@ var SF = (globalThis.SF = globalThis.SF || {});
       }
       const sl = $('stress-list');
       sl.innerHTML = '';
+      this.stressFleet = this.stressFleet || SF.STRESS_FLEET_SIZES[0];
+      const sizeBtns = [];
+      const totalBtns = [];
+      const relabel = () => {
+        sizeBtns.forEach((b) => b.classList.toggle('active', Number(b.dataset.fs) === this.stressFleet));
+        totalBtns.forEach((b) => {
+          const n = Number(b.dataset.n);
+          b.title = `양쪽 ${formatNumber(n / 2)}척씩, ${this.stressFleet}척 함대 ${Math.ceil(n / 2 / this.stressFleet)}개씩`;
+        });
+      };
+      const lab1 = document.createElement('span');
+      lab1.className = 'lab';
+      lab1.textContent = '함대당';
+      sl.appendChild(lab1);
+      for (const fs of SF.STRESS_FLEET_SIZES) {
+        const btn = document.createElement('button');
+        btn.textContent = fs + '척';
+        btn.dataset.fs = fs;
+        btn.addEventListener('click', () => {
+          this.stressFleet = fs;
+          relabel();
+        });
+        sizeBtns.push(btn);
+        sl.appendChild(btn);
+      }
+      const lab2 = document.createElement('span');
+      lab2.className = 'lab';
+      lab2.textContent = '전체';
+      sl.appendChild(lab2);
       for (const n of SF.STRESS_SIZES) {
         const btn = document.createElement('button');
         btn.textContent = formatNumber(n) + '척';
-        btn.title = `양쪽 ${formatNumber(n / 2)}척씩, 20척 함대 ${Math.ceil(n / 2 / 20)}개씩`;
-        btn.addEventListener('click', () => this.app.start('stress-' + n));
+        btn.dataset.n = n;
+        btn.addEventListener('click', () => this.app.start(`stress-${n}-${this.stressFleet}`));
+        totalBtns.push(btn);
         sl.appendChild(btn);
       }
+      relabel();
     }
 
     bindButtons() {
