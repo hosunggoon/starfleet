@@ -123,6 +123,11 @@ button:disabled {
   color: var(--dim);
   font-size: 12px;
 }
+button.mini {
+  padding: 2px 8px;
+  font-size: 12px;
+  color: var(--ally);
+}
 .force {
   font-family: var(--mono);
   font-size: 12px;
@@ -336,7 +341,7 @@ button.icon {
 }
 #legend .lg {
   display: grid;
-  grid-template-columns: 29px 29px 52px 1fr;
+  grid-template-columns: 34px 34px 52px 1fr;
   align-items: center;
   gap: 4px;
   margin: 3px 0;
@@ -344,6 +349,12 @@ button.icon {
 #legend .lg span {
   color: var(--dim);
   font-size: 12px;
+}
+#legend .note {
+  color: var(--dim);
+  font-size: 12px;
+  margin: 4px 0 2px;
+  line-height: 1.5;
 }
 
 /* ── 함대 카드 ────────────────────── */

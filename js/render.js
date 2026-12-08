@@ -28,41 +28,96 @@ var SF = (globalThis.SF = globalThis.SF || {});
     return v;
   }
 
-  // 함종별 기호 모양. 좌표 단위는 기호 크기 L, +x가 뱃머리(진행 방향). UI 범례도 이 정의를 쓴다.
-  //   전함: 길고 두꺼운 선체(뭉툭한 선미 + 포탑 표시) / 순양함: 마름모 / 구축함: 가는 화살(윤곽선)
-  SF.SHIP_SHAPES = {
+  // ── 함선 표현 ─────────────────────────────────────────
+  // 전투 계산 단위(기호 1개 = shipsPerToken척)는 그대로 두고, 화면에는 기호 하나를 함선 표시(마크) K개의
+  // 작은 무리로 그린다. 멀리서는 짧은 막대, 확대하면 함종별 실루엣. 피해를 받으면 마크가 하나씩 사라진다.
+  //
+  // 실루엣: 길이 1 기준 좌표(x ∈ [-0.5, 0.5], +x가 뱃머리). turrets는 포탑 점의 x 위치, tr은 반지름.
+  SF.SHIP_SILHOUETTES = {
     battleship: {
       pts: [
-        [0.95, 0],
-        [0.5, 0.32],
-        [-0.62, 0.32],
-        [-0.72, 0.18],
-        [-0.72, -0.18],
-        [-0.62, -0.32],
-        [0.5, -0.32],
+        [0.5, 0],
+        [0.38, 0.075],
+        [0.2, 0.12],
+        [-0.4, 0.12],
+        [-0.5, 0.085],
+        [-0.5, -0.085],
+        [-0.4, -0.12],
+        [0.2, -0.12],
+        [0.38, -0.075],
       ],
-      fill: true,
-      turrets: [0.28, -0.28],
+      turrets: [0.26, 0.11, -0.3],
+      tr: 0.05,
     },
     cruiser: {
       pts: [
-        [0.9, 0],
-        [0.05, 0.4],
-        [-0.7, 0],
-        [0.05, -0.4],
+        [0.5, 0],
+        [0.3, 0.06],
+        [0.05, 0.095],
+        [-0.42, 0.09],
+        [-0.5, 0.06],
+        [-0.5, -0.06],
+        [-0.42, -0.09],
+        [0.05, -0.095],
+        [0.3, -0.06],
       ],
-      fill: true,
+      turrets: [0.2, -0.3],
+      tr: 0.04,
     },
     destroyer: {
       pts: [
-        [0.95, 0],
-        [-0.6, 0.3],
-        [-0.3, 0],
-        [-0.6, -0.3],
+        [0.5, 0],
+        [0.15, 0.06],
+        [-0.5, 0.065],
+        [-0.5, -0.065],
+        [0.15, -0.06],
       ],
-      fill: false,
+      turrets: [0.1],
+      tr: 0.03,
     },
   };
+  // 기호 하나를 마크 1개로 그릴 때의 함선 길이(칸). 마크가 K개면 1/√K 비율로 작아진다.
+  const TOKEN_LEN = { battleship: 0.85, cruiser: 0.7, destroyer: 0.55 };
+  const STICK = {
+    battleship: { ratio: 0.32, min: 1.6 },
+    cruiser: { ratio: 0.26, min: 1.2 },
+    destroyer: { ratio: 0.2, min: 1.0 },
+  };
+  const SIL_MIN_PX = 8; // 마크 길이가 이 픽셀 이상이면 실루엣
+  function markLen(cls, K) {
+    return TOKEN_LEN[cls] * (K === 1 ? 1 : 0.95 / Math.sqrt(K));
+  }
+  SF.markLen = markLen;
+
+  // 기호 하나 안에서 마크들의 위치(함대 기준 좌표, 칸). 순서를 섞어 두어 피해 시 무작위로 사라지게 한다.
+  function clusterOffsets(K, seed) {
+    if (K === 1) return { offs: new Float32Array([0, 0]), radius: 0.3 };
+    const rng = makeRng(seed);
+    // 진형 슬롯 간격(0.9칸)을 거의 채우도록 퍼뜨려, 기호 경계가 드러나지 않고 함대가 한 덩어리 무리로 보이게 한다
+    const cols = Math.ceil(Math.sqrt(K * 2));
+    const rows = Math.ceil(K / cols);
+    const sx = 0.86 / cols;
+    const sy = Math.max(0.16, Math.min(0.4, 0.78 / rows));
+    const pts = [];
+    for (let i = 0; i < K; i++) {
+      const r = Math.floor(i / cols);
+      const inRow = r === rows - 1 ? K - cols * (rows - 1) : cols;
+      const c = i - r * cols;
+      pts.push([((rows - 1) / 2 - r) * sy + rng.range(-0.4, 0.4) * sy, (c - (inRow - 1) / 2) * sx + rng.range(-0.4, 0.4) * sx]);
+    }
+    for (let i = pts.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [pts[i], pts[j]] = [pts[j], pts[i]];
+    }
+    const offs = new Float32Array(K * 2);
+    let radius = 0;
+    pts.forEach((p, i) => {
+      offs[i * 2] = p[0];
+      offs[i * 2 + 1] = p[1];
+      radius = Math.max(radius, Math.hypot(p[0], p[1]));
+    });
+    return { offs, radius: radius + 0.15 };
+  }
   function moraleColor(m) {
     return m > 60 ? '#6fe3a1' : m > 30 ? '#ffc34d' : '#ff6a5a';
   }
@@ -78,6 +133,8 @@ var SF = (globalThis.SF = globalThis.SF || {});
       this.H = 0;
       this.dpr = 1;
       this.battle = null;
+      this.sparks = [];
+      this.buckets = [[], [], []];
       this.font = getComputedStyle(document.body).fontFamily || 'sans-serif';
       const rng = makeRng(99);
       this.stars = [];
@@ -102,6 +159,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
 
     setBattle(b) {
       this.battle = b;
+      this.sparks = [];
       this.buildTerrain();
       this.buildMiniTerrain();
       // 전장 전체가 HUD(상단 바·하단 카드)에 가리지 않게 보이도록 시작
@@ -249,6 +307,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
       this.drawOrders(ctx, app);
       this.drawFleets(ctx, app);
       this.drawEffects(ctx);
+      this.drawSparks(ctx);
       this.drawPings(ctx, app);
       this.drawDragPreview(ctx, app);
       this.drawSelectBox(ctx, app);
@@ -499,6 +558,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
         ctx.stroke();
       }
 
+      const K = this.marksPerToken(app);
       for (const f of b.fleets) {
         if (f.removed) continue;
         const mine = f.side === 0;
@@ -517,15 +577,9 @@ var SF = (globalThis.SF = globalThis.SF || {});
           this.brackets(ctx, c.x, c.y, rr + 4);
         }
 
-        // 함선 기호
+        // 함선 표현
         const flashOn = b.time - f.lastFlankHit < 0.6 && mine;
-        const hc = Math.cos(f.heading);
-        const hs = Math.sin(f.heading);
-        for (const s of f.ships) {
-          if (!s.alive) continue;
-          const p = this.w2s(s.x, s.y);
-          this.drawShip(ctx, p.x, p.y, hc, hs, s, col, z, f.routing, flashOn);
-        }
+        this.drawFleetMarks(ctx, f, col, z, flashOn, K);
 
         // 이름표
         const ly = c.y - rr - 8;
@@ -576,55 +630,146 @@ var SF = (globalThis.SF = globalThis.SF || {});
       ctx.stroke();
     }
 
-    // 함선 기호 하나. 변환 행렬 대신 꼭짓점을 직접 돌려 계산한다(save/restore 비용 절약).
-    drawShip(ctx, x, y, hc, hs, s, col, z, routing, flankFlash) {
-      const shape = SF.SHIP_SHAPES[s.cls];
-      const size = s.def.size;
-      const L = Math.max(2.2 + 2.6 * size, size * 0.5 * z);
-      const hpf = Math.max(0, s.hp) / s.maxHp;
-      const alpha = (0.45 + 0.55 * hpf) * (routing ? 0.6 : 1);
-      const c = s.flash > 0 ? [255, 255, 255] : flankFlash ? [255, 195, 77] : col;
-      const pts = shape.pts;
-      ctx.beginPath();
-      for (let i = 0; i < pts.length; i++) {
-        const px = pts[i][0] * L;
-        const py = pts[i][1] * L;
-        const X = x + hc * px - hs * py;
-        const Y = y + hs * px + hc * py;
-        if (i === 0) ctx.moveTo(X, Y);
-        else ctx.lineTo(X, Y);
+    // 기호 1개를 몇 개의 마크로 그릴지(막대 1개 = app.markPer척)
+    marksPerToken(app) {
+      const b = app.battle || this.battle;
+      const per = b ? b.perToken : 1;
+      if (per <= 1) return 1;
+      return Math.max(1, Math.round(per / (app.markPer || 10)));
+    }
+
+    marksFor(s, K) {
+      if (!s._mk || s._mk.K !== K) {
+        s._mk = clusterOffsets(K, s.fleet.id * 977 + s.index * 131 + 7);
+        s._mk.K = K;
       }
-      ctx.closePath();
-      if (shape.fill) {
-        ctx.fillStyle = rgbaq(c, alpha);
-        ctx.fill();
-        // 확대했을 때만 전함 포탑 표시
-        if (shape.turrets && L >= 6) {
-          ctx.fillStyle = 'rgba(5,10,20,0.65)';
-          const r = L * 0.11;
-          ctx.beginPath();
-          for (const t of shape.turrets) {
-            const X = x + hc * t * L;
-            const Y = y + hs * t * L;
-            ctx.moveTo(X + r, Y);
-            ctx.arc(X, Y, r, 0, Math.PI * 2);
+      return s._mk;
+    }
+
+    // 함대 하나의 모든 마크를 함종·상태별로 묶어 한 번에 그린다.
+    drawFleetMarks(ctx, f, col, z, flankFlash, K) {
+      const b = this.battle;
+      const hc = Math.cos(f.heading);
+      const hs = Math.sin(f.heading);
+      const base = flankFlash ? [255, 195, 77] : col;
+      const alphaN = f.routing ? 0.55 : 0.95;
+      const bk = this.buckets;
+      for (const cls of SF.CLASS_ORDER) {
+        const lenPx = Math.max(2.2, markLen(cls, K) * z);
+        const sil = lenPx >= SIL_MIN_PX;
+        bk[0].length = bk[1].length = bk[2].length = 0;
+        for (const s of f.ships) {
+          if (!s.alive || s.cls !== cls) continue;
+          const mk = this.marksFor(s, K);
+          const shown = K === 1 ? 1 : Math.max(1, Math.ceil((K * Math.max(0, s.hp)) / s.maxHp));
+          // 방금 사라진 마크 자리에 섬광(최근에 그려진 적이 있을 때만)
+          if (s._shownK === K && shown < s._shown && b.time - s._shownT < 0.5) {
+            for (let i = shown; i < s._shown; i++) this.addSpark(s, mk, i, hc, hs);
           }
+          s._shown = shown;
+          s._shownK = K;
+          s._shownT = b.time;
+          const bucket = s.flash > 0 ? 2 : K === 1 && s.hp < s.maxHp * 0.5 ? 1 : 0;
+          const arr = bk[bucket];
+          const p = this.w2s(s.x, s.y);
+          for (let i = 0; i < shown; i++) {
+            const ox = mk.offs[i * 2];
+            const oy = mk.offs[i * 2 + 1];
+            arr.push(p.x + (hc * ox - hs * oy) * z, p.y + (hs * ox + hc * oy) * z);
+          }
+        }
+        const shape = SF.SHIP_SILHOUETTES[cls];
+        for (let bi = 0; bi < 3; bi++) {
+          const arr = bk[bi];
+          if (!arr.length) continue;
+          const c = bi === 2 ? [255, 255, 255] : base;
+          const a = bi === 1 ? alphaN * 0.55 : alphaN;
+          ctx.beginPath();
+          if (sil) {
+            const pts = shape.pts;
+            for (let j = 0; j < arr.length; j += 2) {
+              const x = arr[j];
+              const y = arr[j + 1];
+              for (let k = 0; k < pts.length; k++) {
+                const px = pts[k][0] * lenPx;
+                const py = pts[k][1] * lenPx;
+                const X = x + hc * px - hs * py;
+                const Y = y + hs * px + hc * py;
+                if (k === 0) ctx.moveTo(X, Y);
+                else ctx.lineTo(X, Y);
+              }
+              ctx.closePath();
+            }
+            ctx.fillStyle = rgbaq(c, a);
+            ctx.fill();
+          } else {
+            const dx = (hc * lenPx) / 2;
+            const dy = (hs * lenPx) / 2;
+            for (let j = 0; j < arr.length; j += 2) {
+              ctx.moveTo(arr[j] - dx, arr[j + 1] - dy);
+              ctx.lineTo(arr[j] + dx, arr[j + 1] + dy);
+            }
+            ctx.strokeStyle = rgbaq(c, a);
+            const st = STICK[cls];
+            ctx.lineWidth = Math.min(3.2, Math.max(st.min, lenPx * st.ratio));
+            ctx.stroke();
+          }
+        }
+        // 크게 확대하면 포탑 점
+        if (sil && lenPx >= 18) {
+          const r = shape.tr * lenPx;
+          ctx.beginPath();
+          for (let bi = 0; bi < 2; bi++) {
+            const arr = bk[bi];
+            for (let j = 0; j < arr.length; j += 2) {
+              for (const t of shape.turrets) {
+                const X = arr[j] + hc * t * lenPx;
+                const Y = arr[j + 1] + hs * t * lenPx;
+                ctx.moveTo(X + r, Y);
+                ctx.arc(X, Y, r, 0, Math.PI * 2);
+              }
+            }
+          }
+          ctx.fillStyle = 'rgba(5,10,20,0.6)';
           ctx.fill();
         }
-      } else {
-        ctx.fillStyle = rgbaq(c, alpha * 0.22);
-        ctx.fill();
-        ctx.strokeStyle = rgbaq(c, alpha);
-        ctx.lineWidth = Math.max(1, L * 0.16);
-        ctx.stroke();
       }
-      if (s.flagship) {
-        ctx.strokeStyle = rgbaq(col, 0.9);
+      // 기함 고리
+      for (const s of f.ships) {
+        if (!s.flagship || !s.alive) continue;
+        const p = this.w2s(s.x, s.y);
+        const r = (K === 1 ? markLen(s.cls, 1) * 0.6 : s._mk ? s._mk.radius : 0.4) * z + 3;
+        ctx.strokeStyle = rgbaq(col, 0.85);
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.arc(x, y, L + 2.5, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, Math.max(5, r), 0, Math.PI * 2);
         ctx.stroke();
       }
+    }
+
+    addSpark(s, mk, i, hc, hs) {
+      if (this.sparks.length > 600) return;
+      const ox = mk.offs[i * 2];
+      const oy = mk.offs[i * 2 + 1];
+      this.sparks.push({ x: s.x + hc * ox - hs * oy, y: s.y + hs * ox + hc * oy, t: this.battle.time });
+    }
+
+    drawSparks(ctx) {
+      const b = this.battle;
+      const LIFE = 0.45;
+      this.sparks = this.sparks.filter((sp) => b.time - sp.t < LIFE && b.time >= sp.t);
+      if (!this.sparks.length) return;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (const sp of this.sparks) {
+        const age = (b.time - sp.t) / LIFE;
+        const p = this.w2s(sp.x, sp.y);
+        ctx.fillStyle = `rgba(255,${Math.round(230 - 90 * age)},${Math.round(170 - 120 * age)},${(1 - age) * 0.9})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 1.2 + age * 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     }
 
     drawEffects(ctx) {

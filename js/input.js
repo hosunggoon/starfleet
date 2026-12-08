@@ -218,6 +218,9 @@ var SF = (globalThis.SF = globalThis.SF || {});
         case 'KeyP':
           app.togglePerf();
           break;
+        case 'KeyV':
+          app.cycleDensity();
+          break;
         case 'KeyA':
           if (ctrl) {
             e.preventDefault();

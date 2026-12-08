@@ -19,14 +19,22 @@ var SF = (globalThis.SF = globalThis.SF || {});
     if (f.morale < SF.RULES.moraleWaver || f.reformTimer > 0) return 'warn';
     return '';
   }
-  // 함종 기호 SVG(범례·상세 패널용). 렌더러와 같은 SF.SHIP_SHAPES를 쓴다.
+  // 함종 실루엣 SVG(범례·상세 패널용). 렌더러와 같은 SF.SHIP_SILHOUETTES를 쓴다.
   function shipIcon(cls, color, h) {
-    const sh = SF.SHIP_SHAPES[cls];
-    const k = SF.SHIP_CLASSES[cls].size;
-    const pts = sh.pts.map(([x, y]) => `${(x * k).toFixed(3)},${(y * k).toFixed(3)}`).join(' ');
-    const height = h || 11;
-    const style = sh.fill ? `fill="${color}"` : `fill="${color}" fill-opacity="0.22" stroke="${color}" stroke-width="0.12" stroke-linejoin="round"`;
-    return `<svg class="ship-ico" width="${Math.round(height * 1.8)}" height="${height}" viewBox="-0.85 -0.5 1.9 1" aria-hidden="true"><polygon points="${pts}" ${style}/></svg>`;
+    const sh = SF.SHIP_SILHOUETTES[cls];
+    const k = SF.markLen(cls, 1) / SF.markLen('battleship', 1);
+    const pts = sh.pts.map(([x, y]) => `${(x * k).toFixed(3)},${(y * k * 1.4).toFixed(3)}`).join(' ');
+    const height = h || 10;
+    return `<svg class="ship-ico" width="${Math.round(height * 3.2)}" height="${height}" viewBox="-0.52 -0.16 1.04 0.32" aria-hidden="true"><polygon points="${pts}" fill="${color}"/></svg>`;
+  }
+  // 멀리서 보이는 막대 모양
+  function stickIcon(cls, color, h) {
+    const k = SF.markLen(cls, 1) / SF.markLen('battleship', 1);
+    const w = { battleship: 0.1, cruiser: 0.075, destroyer: 0.055 }[cls];
+    const height = h || 10;
+    return `<svg class="ship-ico" width="${Math.round(height * 3.2)}" height="${height}" viewBox="-0.52 -0.16 1.04 0.32" aria-hidden="true">${[-0.32, 0, 0.32]
+      .map((x) => `<line x1="${(x - 0.11 * k).toFixed(3)}" y1="0" x2="${(x + 0.11 * k).toFixed(3)}" y2="0" stroke="${color}" stroke-width="${w}"/>`)
+      .join('')}</svg>`;
   }
   SF.shipIcon = shipIcon;
 
@@ -125,7 +133,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
       relabel();
     }
 
-    // 조작법 화면의 함선 기호 범례
+    // 조작법 화면의 함선 표현 범례
     buildLegend() {
       const el = $('legend');
       if (!el) return;
@@ -135,8 +143,9 @@ var SF = (globalThis.SF = globalThis.SF || {});
         destroyer: '빠르고 연사 · 사거리 6칸 · 우회·측면 공격용',
       };
       el.innerHTML =
-        SF.CLASS_ORDER.map((c) => `<div class="lg">${shipIcon(c, '#5fb4ff', 16)}${shipIcon(c, '#ff6a5a', 16)}<b>${SF.SHIP_CLASSES[c].name}</b><span>${desc[c]}</span></div>`).join('') +
-        `<div class="lg"><svg class="ship-ico" width="29" height="16" viewBox="-0.85 -0.5 1.9 1" aria-hidden="true"><circle cx="0" cy="0" r="0.42" fill="none" stroke="#5fb4ff" stroke-width="0.07"/><polygon points="0.6,0 -0.3,0.25 -0.3,-0.25" fill="#5fb4ff"/></svg><span style="width:29px"></span><b>기함</b><span>고리 표시 · 격침되면 사기 −20, 지휘 지연 +1.5초</span></div>`;
+        `<div class="note">확대하면 실루엣, 멀리서 보면 짧은 막대로 그립니다. 대규모 전투에서는 막대 하나가 여러 척을 뜻하며(<kbd>V</kbd>로 20·10·5척), 피해를 받으면 하나씩 사라집니다.</div>` +
+        SF.CLASS_ORDER.map((c) => `<div class="lg">${shipIcon(c, '#5fb4ff', 11)}${stickIcon(c, '#5fb4ff', 11)}<b>${SF.SHIP_CLASSES[c].name}</b><span>${desc[c]}</span></div>`).join('') +
+        `<div class="lg"><svg class="ship-ico" width="34" height="14" viewBox="-0.52 -0.21 1.04 0.42" aria-hidden="true"><circle cx="0" cy="0" r="0.19" fill="none" stroke="#5fb4ff" stroke-width="0.03"/><polygon points="0.12,0 -0.1,0.04 -0.1,-0.04" fill="#5fb4ff"/></svg><span></span><b>기함</b><span>고리 표시 · 격침되면 사기 −20, 지휘 지연 +1.5초</span></div>`;
     }
 
     bindButtons() {
@@ -149,6 +158,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
         }),
       );
       $('btn-help').addEventListener('click', () => this.toggleHelp());
+      $('btn-density').addEventListener('click', () => app.cycleDensity());
       $('btn-help2').addEventListener('click', () => this.toggleHelp());
       $('btn-closehelp').addEventListener('click', () => this.toggleHelp(false));
       $('btn-menu').addEventListener('click', () => this.showMenu());
@@ -300,6 +310,13 @@ var SF = (globalThis.SF = globalThis.SF || {});
       this.el.enemy.textContent = formatNumber(enemy) + (unknown ? '+?' : '');
       this.el.allybar.style.width = (ally + enemy > 0 ? (100 * ally) / (ally + enemy) : 50) + '%';
       this.el.time.textContent = formatTime(b.time);
+      const dens = $('btn-density');
+      if (per > 1) {
+        const K = app.renderer.marksPerToken(app);
+        const txt = `막대 1개 = ${formatNumber(per / K)}척`;
+        if (dens.textContent !== txt) dens.textContent = txt;
+        dens.classList.remove('hidden');
+      } else dens.classList.add('hidden');
       this.el.speed.querySelectorAll('button').forEach((bt) => {
         const v = Number(bt.dataset.speed);
         bt.classList.toggle('active', v === 0 ? app.paused : !app.paused && v === app.speed);

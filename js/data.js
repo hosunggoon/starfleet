@@ -159,8 +159,8 @@ var SF = (globalThis.SF = globalThis.SF || {});
     {
       id: 'encounter',
       name: '조우전',
-      scale: '소규모 · 기호 1개 = 1척',
-      desc: '전대 3개씩 맞붙는 짧은 교전. 함선 한 척 한 척이 보이는 건담·스타워즈 규모로 조작을 익혀 보세요.',
+      scale: '소규모 · 1척씩 표시',
+      desc: '전대 3개씩 맞붙는 짧은 교전. 함선 한 척 한 척이 실루엣으로 보이는 건담·스타워즈 규모로 조작을 익혀 보세요.',
       mapW: 60,
       mapH: 38,
       seed: 11,
@@ -183,7 +183,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
     {
       id: 'pitched',
       name: '정면 회전',
-      scale: '대규모 · 기호 1개 = 100척',
+      scale: '대규모 · 함대당 1,600척',
       desc: '양군 5개 함대, 1만 6천 척이 맞서는 라인배틀. 소행성대와 성운을 끼고 진형과 측면 공격으로 적 전열을 무너뜨리세요.',
       mapW: 96,
       mapH: 60,
@@ -212,7 +212,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
     {
       id: 'breakout',
       name: '각개격파',
-      scale: '대규모 · 기호 1개 = 100척',
+      scale: '대규모 · 함대당 1,100~1,600척',
       desc: '수적 열세인 아군 4개 함대를 적 6개 함대가 세 방향에서 포위하려 한다. 적이 합류하기 전에 하나씩 격파하라.',
       mapW: 110,
       mapH: 70,
@@ -292,7 +292,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
     return {
       id: 'stress-' + total + '-' + fleetSize,
       name: `성능 시험 ${total.toLocaleString('ko-KR')}척 · 함대당 ${fleetSize}척`,
-      scale: '관전 · 기호 1개 = 1척',
+      scale: '관전 · 1척씩 표시',
       desc: '양쪽 모두 AI가 지휘합니다.',
       mapW,
       mapH,

@@ -16,6 +16,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
       this.hoverId = null;
       this.paused = true;
       this.speed = 1;
+      this.markPer = 10; // 막대(함선 표시) 1개 = 몇 척. 대규모 시나리오에만 해당
       this.battle = null;
       this.scenarioId = null;
       this.pings = [];
@@ -73,6 +74,14 @@ var SF = (globalThis.SF = globalThis.SF || {});
       }
       this.perf.count = 0;
       this.perf.timer = 0;
+    }
+
+    // 함선 표시 밀도: 막대 1개 = 20 → 10 → 5척 순환
+    cycleDensity() {
+      const opts = [20, 10, 5];
+      const i = opts.indexOf(this.markPer);
+      this.markPer = opts[(i + 1) % opts.length];
+      this.ui.refresh();
     }
 
     togglePerf() {
