@@ -298,23 +298,14 @@ var SF = (globalThis.SF = globalThis.SF || {});
       // 상단 바
       let ally = 0;
       for (const f of b.fleets) if (f.side === 0 && !f.removed) ally += f.displayShips(per);
-      // 적 전력은 추정: 보이는 함대는 현재 값, 놓친 함대는 마지막 확인 값, 아직 못 본 함대는 참전 척수 그대로
+      // 상단 바는 양측 전체 규모를 그대로 보여 준다(보이지 않는 적 함대 포함)
       let enemy = 0;
-      let estimated = false;
-      for (const f of b.fleets) {
-        if (f.side !== 1 || f.removed) continue;
-        if (f.visible[0]) enemy += f.displayShips(per);
-        else {
-          estimated = true;
-          enemy += f.lastSeen[0] ? f.lastSeen[0].count * per : f.tokenCount * per;
-        }
-      }
+      for (const f of b.fleets) if (f.side === 1 && !f.removed) enemy += f.displayShips(per);
       const pct = (cur, init) => (init ? Math.round((100 * cur) / init) : 0) + '%';
       this.el.ally.textContent = formatNumber(ally);
-      this.el.enemy.textContent = (estimated ? '≈' : '') + formatNumber(enemy);
+      this.el.enemy.textContent = formatNumber(enemy);
       $('tb-allypct').textContent = pct(ally, b.initialShips[0]);
       $('tb-enemypct').textContent = pct(enemy, b.initialShips[1]);
-      $('tb-enemy').parentElement.title = estimated ? '보이지 않는 적 함대는 마지막으로 확인한 규모(못 본 함대는 참전 규모)로 추정' : '';
       this.el.allybar.style.width = (ally + enemy > 0 ? (100 * ally) / (ally + enemy) : 50) + '%';
       this.el.time.textContent = formatTime(b.time);
       // 전선 붕괴 카운트다운
