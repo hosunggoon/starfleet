@@ -156,6 +156,23 @@ button.mini {
   width: 50%;
   transition: width 0.3s;
 }
+.collapse {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+.collapse.good {
+  color: var(--good);
+  background: rgba(111, 227, 161, 0.12);
+  border: 1px solid rgba(111, 227, 161, 0.45);
+}
+.collapse.bad {
+  color: var(--bad);
+  background: rgba(255, 106, 90, 0.12);
+  border: 1px solid rgba(255, 106, 90, 0.5);
+}
 #tb-time {
   font-size: 15px;
   min-width: 52px;

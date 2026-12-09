@@ -546,7 +546,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
         ctx.strokeStyle = many ? 'rgba(95,180,255,0.1)' : 'rgba(95,180,255,0.2)';
         ctx.lineWidth = 1;
         ctx.beginPath();
-        if (form.frontArc >= 180) {
+        if (form.frontArc >= 180 || form.radial) {
           ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
         } else {
           const a = form.frontArc * DEG;
@@ -601,8 +601,11 @@ var SF = (globalThis.SF = globalThis.SF || {});
           ctx.fillRect(c.x - bw / 2, ly + 4, (bw * Math.max(0, f.morale)) / 100, 3);
         }
         let tag = null;
+        const aiRole = !mine && b.ai[1] ? b.ai[1].roles.get(f.id) : null;
         if (f.routing) tag = ['패주', '#ff6a5a'];
         else if (f.reformTimer > 0) tag = ['재편', '#ffc34d'];
+        else if (aiRole === 'reserve') tag = ['예비대', '#ff9e8f'];
+        else if (aiRole === 'regroup') tag = ['재정비', '#ff9e8f'];
         else if (mine && f.pending.length) tag = ['…', '#7f93ad'];
         if (tag) {
           ctx.font = `700 10px ${font}`;

@@ -129,6 +129,10 @@ var SF = (globalThis.SF = globalThis.SF || {});
       for (const s of this.ships) if (s.alive) r = Math.max(r, s.def.range);
       return r;
     }
+    // 쉬면서 회복할 수 있는 사기 상한(전력이 줄수록, 기함을 잃으면 낮아진다)
+    moraleCap() {
+      return this.baseMorale * (0.5 + 0.5 * this.strength()) - (this.flagshipLost ? 10 : 0);
+    }
     // (ux, uy) 방향으로 진형 외곽까지의 거리(타원 근사). 횡대는 앞뒤로 얇고 좌우로 넓다.
     extentToward(ux, uy) {
       const c = this.hc;
@@ -155,6 +159,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
       const arcR = this.form().frontArc * DEG;
       const cosArc = Math.cos(arcR);
       const all = arcR >= Math.PI - 1e-6;
+      const radial = !!this.form().radial;
       let n = 0;
       let ok = 0;
       for (const s of this.ships) {
@@ -166,7 +171,10 @@ var SF = (globalThis.SF = globalThis.SF || {});
           const dx = e.x - s.x;
           const dy = e.y - s.y;
           const d2 = dx * dx + dy * dy;
-          if (d2 <= r2 && (all || dx * fcx + dy * fcy >= cosArc * Math.sqrt(d2))) {
+          // 방원진은 함선 자신의 방향 기준, 그 외는 표적을 마주 본 방향 기준
+          const ax = radial ? Math.cos(s.h) : fcx;
+          const ay = radial ? Math.sin(s.h) : fcy;
+          if (d2 <= r2 && (all || dx * ax + dy * ay >= cosArc * Math.sqrt(d2))) {
             ok++;
             break;
           }
@@ -448,7 +456,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
 
       // 사기 회복
       if (!this.routing && b.time - this.lastHit > R.moraleRecoverAfter) {
-        const cap = this.baseMorale * (0.5 + 0.5 * this.strength()) - (this.flagshipLost ? 10 : 0);
+        const cap = this.moraleCap();
         if (this.morale < cap) this.morale = Math.min(cap, this.morale + R.moraleRecover * dt);
       }
       this.morale = clamp(this.morale, -10, 100);
@@ -530,7 +538,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
       }
 
       // 명령 없는 함대의 자동 대응(사각의 적을 향해 선회, 반응 지연 있음)
-      if (!this.order && !this.routing && this.stance === 'auto') {
+      if (!this.order && !this.routing && this.stance === 'auto' && !this.form().radial) {
         const e = b.nearestVisibleEnemy(this, this.maxRange() + 3);
         if (e) {
           const a = angleTo(this.x, this.y, e.x, e.y);
@@ -576,6 +584,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
       // 함선이 자기 속도 한도 안에서 진형 자리를 따라간다.
       // 자리에서 멀면 뱃머리를 이동 방향으로 돌려 항해하고, 가까우면 함대 방향을 유지한 채 미세 조정한다.
       const sailDist = R.shipSailDist;
+      const radial = !!this.form().radial;
       const shipTurn = R.shipTurn * DEG * R.moveMul * dt;
       // 함대 안의 함선은 가장 느린 함선의 속도에 맞춰 움직인다(진형 유지)
       let vminShip = Infinity;
@@ -600,10 +609,13 @@ var SF = (globalThis.SF = globalThis.SF || {});
           s.h = wrapAngle(s.h + clamp(dh, -shipTurn, shipTurn));
           const diff = Math.abs(dh);
           factor = diff < Math.PI / 2 ? Math.max(0.3, Math.cos(diff)) : 0.25;
-        } else if (s.h !== this.heading) {
-          // 자리 근처: 함대 방향으로 정렬
-          const dh = angleDiff(this.heading, s.h);
-          s.h = Math.abs(dh) <= shipTurn ? this.heading : wrapAngle(s.h + (dh > 0 ? shipTurn : -shipTurn));
+        } else {
+          // 자리 근처: 진형 방향으로 정렬(방원진은 바깥 방향, 그 외는 함대 방향)
+          const face = radial && (s.fx !== 0 || s.fy !== 0) ? wrapAngle(this.heading + Math.atan2(s.fy, s.fx)) : this.heading;
+          if (s.h !== face) {
+            const dh = angleDiff(face, s.h);
+            s.h = Math.abs(dh) <= shipTurn ? face : wrapAngle(s.h + (dh > 0 ? shipTurn : -shipTurn));
+          }
         }
         if (d > 1e-6) {
           const step = Math.min(d, vmax * factor * dt);

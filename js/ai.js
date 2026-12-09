@@ -1,26 +1,71 @@
-// 간단한 함대 지휘 AI. 자기 진영 시야만 사용하고, 명령도 플레이어와 같은 지휘 지연을 거친다.
+// 함대 지휘 AI. 자기 진영 시야만 사용하고, 명령도 플레이어와 같은 지휘 지연을 거친다.
+//
+// 기초 전술 개념 (수치는 data.js의 SF.AI_RULES)
+//  - 전열(line): 그룹이 횡렬을 이뤄 전진하고, 각 함대는 '자기 정면'의 적을 맡는다(정면 분담).
+//  - 예비대(reserve): 3개 이상 함대 그룹은 1개를 전열 뒤에 남겨 두고, 측면이 뚫리거나 전열에 구멍이 나거나
+//    무너지는 적이 보이면 투입한다.
+//  - 상호 지원: 아군이 측후방을 맞으면 가까운 여유 함대(예비대 우선)가 그 적을 친다.
+//  - 우회: 구축함 위주 함대는 옆구리가 빈 적을 골라 사거리 밖으로 크게 돌아 측후방을 친다.
+//  - 재정비(regroup): 사기가 꺾인 함대는 패주하기 전에 전열 뒤로 물러나 사기를 회복하고 돌아온다.
+//  - 방진 회피: 방원진은 정면으로 두드려 봐야 이득이 적으니, 다른 표적이 있으면 그쪽을 노린다.
 var SF = (globalThis.SF = globalThis.SF || {});
 
 (function () {
   const { dist, angleTo, angleDiff } = SF.util;
+  const A = SF.AI_RULES;
 
   class AI {
     constructor(battle, side) {
       this.b = battle;
       this.side = side;
       this.timer = 0.8 + side * 0.4;
-      this.mem = new Map(); // fleetId → { key, x, y }
+      this.mem = new Map(); // fleetId → { key, x, y } 마지막으로 내린 명령
+      this.roles = new Map(); // fleetId → 'line' | 'reserve' | 'regroup'
+      this.helpers = new Map(); // 지원 임무 키 → { helper, target, t }
       const foes = battle.fleets.filter((f) => f.side !== side);
       this.enemySpawn = centroid(foes);
       this.lastContact = 0;
       this.intel = null; // 장기 미접촉 시 쓰는 대략적 정찰 정보(적 위치 추정)
       this.intelAt = -1e9;
+      this.assignReserves();
+    }
+
+    // 그룹마다 전열 뒤쪽 함대 하나를 예비대로 지정
+    assignReserves() {
+      const groups = this.groupsOf(this.b.fleets.filter((f) => f.side === this.side));
+      for (const g of groups.values()) {
+        for (const f of g) this.roles.set(f.id, 'line');
+        if (g.length < A.reserveMinGroup) continue;
+        const gc = centroid(g);
+        const dir = angleTo(gc.x, gc.y, this.enemySpawn.x, this.enemySpawn.y);
+        const ahead = (f) => (f.x - gc.x) * Math.cos(dir) + (f.y - gc.y) * Math.sin(dir);
+        // 우회 담당(구축함 위주)이 아닌 함대 중 가장 뒤에 있는 함대
+        const cand = g.filter((f) => !this.isFlankerType(f)).sort((a, c) => ahead(a) - ahead(c));
+        if (cand.length) this.roles.set(cand[0].id, 'reserve');
+      }
+    }
+
+    groupsOf(list) {
+      const groups = new Map();
+      for (const f of list) {
+        if (!groups.has(f.group)) groups.set(f.group, []);
+        groups.get(f.group).push(f);
+      }
+      return groups;
+    }
+
+    role(f) {
+      return this.roles.get(f.id) || 'line';
+    }
+
+    isFlankerType(f) {
+      return f.classCounts().destroyer.alive > f.aliveCount() / 2;
     }
 
     update(dt) {
       this.timer -= dt;
       if (this.timer > 0) return;
-      this.timer = 1.5;
+      this.timer = A.think;
       this.think();
     }
 
@@ -58,35 +103,94 @@ var SF = (globalThis.SF = globalThis.SF || {});
       if (!mine.length) return;
       const known = this.known();
       if (known.some((k) => k.vis)) this.lastContact = b.time;
-      const groups = new Map();
-      for (const f of mine) {
-        if (!groups.has(f.group)) groups.set(f.group, []);
-        groups.get(f.group).push(f);
-      }
-      for (const [, g] of groups) {
-        const gc = centroid(g);
+
+      for (const g of this.groupsOf(mine).values()) {
+        // 그룹 중심과 진행 방향은 전열 함대 기준(예비대·재정비 함대 제외)
+        const front = g.filter((f) => this.role(f) === 'line');
+        const base = front.length ? front : g;
+        const gc = centroid(base);
         const near = known.filter((k) => dist(k.x, k.y, gc.x, gc.y) < 45);
         const goal = near.length ? centroid(near) : known.length ? centroid(known) : this.searchGoal();
         const dir = angleTo(gc.x, gc.y, goal.x, goal.y);
         const px = -Math.sin(dir);
         const py = Math.cos(dir);
+        const lat = (o) => o.x * px + o.y * py;
         // 측면 순서 유지: 진행 방향의 수직축에 투영한 순서대로 정렬
-        g.sort((a, c) => a.x * px + a.y * py - (c.x * px + c.y * py));
-        const spacing = Math.max(...g.map((f) => f.width || 4)) + 2;
-        g.forEach((f, i) => {
-          const off = (i - (g.length - 1) / 2) * spacing;
-          this.decide(f, known, gc, goal, dir, off);
+        front.sort((a, c) => lat(a) - lat(c));
+        const spacing = Math.max(...base.map((f) => f.width || 4)) + 2;
+        const ctx = { known, gc, goal, dir, off: 0, frontage: this.assignFrontage(front, near, lat) };
+        front.forEach((f, i) => {
+          ctx.off = (i - (front.length - 1) / 2) * spacing;
+          this.decide(f, ctx);
         });
+        ctx.off = 0;
+        for (const f of g) if (!front.includes(f)) this.decide(f, ctx);
       }
+      this.support(mine);
     }
 
-    decide(f, known, gc, goal, dir, off) {
+    // 정면 분담: 전열 함대를 한쪽부터, 적 함대도 같은 쪽부터 대응시킨다(모두가 한 적에게 몰리지 않게).
+    assignFrontage(front, near, lat) {
+      const out = new Map();
+      const foes = near.filter((k) => !k.f.routing).sort((a, c) => lat(a) - lat(c));
+      if (!front.length || !foes.length) return out;
+      const n = front.length;
+      const m = foes.length;
+      front.forEach((f, i) => {
+        let j = n === 1 ? Math.floor((m - 1) / 2) : Math.round((i * (m - 1)) / (n - 1));
+        // 방원진은 피하고 옆의 적을 맡는다(다른 선택지가 있을 때)
+        if (foes[j].f.formation === 'circle') {
+          for (const dj of [1, -1, 2, -2]) {
+            const k = foes[j + dj];
+            if (k && k.f.formation !== 'circle') {
+              j += dj;
+              break;
+            }
+          }
+        }
+        out.set(f.id, foes[j]);
+      });
+      return out;
+    }
+
+    decide(f, ctx) {
       const b = this.b;
       if (f.pending.some((p) => p.kind === 'move')) return;
+      const { known, gc, goal, dir } = ctx;
 
-      // 큰 피해 + 낮은 사기 → 철수
-      if (f.strength() < 0.25 && f.morale < 40) {
+      // 큰 피해 + 낮은 사기 → 전장 이탈
+      if (f.strength() < A.retreatStrength && f.morale < A.retreatMorale) {
         if (!f.order || f.order.type !== 'retreat') this.issue(f, { type: 'retreat' }, 'retreat');
+        return;
+      }
+
+      // 재정비: 사기가 꺾이면 패주하기 전에 전열 뒤로 물러나 회복 후 복귀
+      if (this.role(f) !== 'regroup' && f.morale < A.regroupMorale) {
+        this.roles.set(f.id, 'regroup');
+        this.dropJobsOf(f);
+      }
+      if (this.role(f) === 'regroup') {
+        if (f.morale >= Math.min(A.regroupResume, f.moraleCap() - 3)) {
+          this.roles.set(f.id, 'line');
+        } else {
+          const p = b.map.nearestWalkable(gc.x - Math.cos(dir) * A.regroupBack, gc.y - Math.sin(dir) * A.regroupBack);
+          const m = this.mem.get(f.id);
+          if (!m || m.key !== 'regroup' || dist(m.x, m.y, p.x, p.y) > 4) this.issue(f, { type: 'move', x: p.x, y: p.y, finalHeading: dir }, 'regroup', p);
+          return;
+        }
+      }
+
+      // 예비대: 전열 뒤에서 대기(투입은 support()에서 결정). 직접 공격받으면 바로 응전
+      if (this.role(f) === 'reserve' && b.time - f.lastHit < 2.5) {
+        const x = b.fleetById(f.lastAttackerId);
+        if (x && !x.removed && x.visible[this.side]) this.dispatch(f, x, -1 - f.id);
+        return;
+      }
+      if (this.role(f) === 'reserve') {
+        const p = b.map.nearestWalkable(gc.x - Math.cos(dir) * A.reserveBack, gc.y - Math.sin(dir) * A.reserveBack);
+        this.wantFormation(f, 'line');
+        const m = this.mem.get(f.id);
+        if (!m || m.key !== 'reserve' || dist(m.x, m.y, p.x, p.y) > 4) this.issue(f, { type: 'move', x: p.x, y: p.y, finalHeading: dir }, 'reserve', p);
         return;
       }
 
@@ -101,8 +205,8 @@ var SF = (globalThis.SF = globalThis.SF || {});
         const dGoal = dist(f.x, f.y, goal.x, goal.y);
         this.wantFormation(f, dGoal > 34 ? 'column' : dGoal < 26 ? 'line' : f.formation);
         const step = Math.min(8, Math.max(0, dGoal - 12));
-        const tx = gc.x + Math.cos(dir) * step - Math.sin(dir) * off;
-        const ty = gc.y + Math.sin(dir) * step + Math.cos(dir) * off;
+        const tx = gc.x + Math.cos(dir) * step - Math.sin(dir) * ctx.off;
+        const ty = gc.y + Math.sin(dir) * step + Math.cos(dir) * ctx.off;
         const p = b.map.nearestWalkable(tx, ty);
         const m = this.mem.get(f.id);
         if (!f.order || !m || m.key !== 'advance' || dist(m.x, m.y, p.x, p.y) > 3) {
@@ -111,31 +215,21 @@ var SF = (globalThis.SF = globalThis.SF || {});
         return;
       }
 
-      // 표적 선택: 가깝고, 약하고, 아군이 이미 붙잡고 있는 적, 그리고 나를 쏘고 있는 적을 선호
-      let best = null;
-      let bestScore = Infinity;
-      for (const k of near) {
-        const e = k.f;
-        let score = dist(k.x, k.y, f.x, f.y) + e.strength() * 12;
-        if (e.routing) score += 6;
-        if (attacker && e === attacker) score -= 8;
-        const engagedBy = b.fleets.filter((o) => o.side === this.side && o !== f && !o.removed && o.order && o.order.type === 'attack' && o.order.targetId === e.id).length;
-        score -= Math.min(2, engagedBy) * 4;
-        if (score < bestScore) {
-          bestScore = score;
-          best = k;
+      // 지원 임무 중이면 그 표적을 끝까지 친다
+      const job = [...this.helpers.values()].find((h) => h.helper === f.id);
+      if (job) {
+        const t = b.fleetById(job.target);
+        if (t && !t.removed && !t.routing && b.time - job.t < A.supportTimeout) {
+          this.attack(f, t);
+          return;
         }
       }
-      const tgt = best.f;
-      const counts = f.classCounts();
-      const alive = f.aliveCount();
-      const flanker = counts.destroyer.alive > alive / 2 && f.morale > 50;
 
-      if (flanker) {
+      if (this.isFlankerType(f) && f.morale > A.flankerMorale) {
         const plan = this.flankPlan(f, near);
         // 우회 중에 표적이 아닌 적에게 맞거나, 집중 사격을 받거나, 사기가 꺾이면 우회를 멈추고 응전
-        const heavy = (f.recentDmg || 0) > f.maxHpTotal * 0.03;
-        const abort = attacker && (!plan || attacker !== plan.tgt || heavy || f.morale < 55);
+        const heavy = (f.recentDmg || 0) > f.maxHpTotal * A.flankAbortDmg;
+        const abort = attacker && (!plan || attacker !== plan.tgt || heavy || f.morale < A.flankAbortMorale);
         if (plan && !abort) {
           if (plan.wp) {
             this.wantFormation(f, 'column');
@@ -154,8 +248,8 @@ var SF = (globalThis.SF = globalThis.SF || {});
         }
       }
 
-      // 이동 중에 맞으면 응전: 쏘는 적이 지금 표적보다 훨씬 가까우면 그쪽으로 돌아선다
-      if (attacker) {
+      // 이동 중에 맞으면 응전: 쏘는 적이 지금 표적보다 훨씬 가까우면 그쪽으로 돌아선다(방원진은 무시)
+      if (attacker && attacker.formation !== 'circle') {
         const cur = f.order && f.order.type === 'attack' ? b.fleetById(f.order.targetId) : null;
         const far = cur && !cur.removed ? dist(f.x, f.y, cur.x, cur.y) > dist(f.x, f.y, attacker.x, attacker.y) + 6 : true;
         if (far) {
@@ -165,13 +259,104 @@ var SF = (globalThis.SF = globalThis.SF || {});
         }
       }
 
-      // 전열 함대: 측후방을 맞고 있으면 방원진, 아니면 횡대로 공격
+      // 정면 분담으로 맡은 적. 단, 그보다 훨씬 가까운 적이 있으면 그쪽(국지 위협 우선)
+      let tgt = null;
+      const assigned = ctx.frontage.get(f.id);
+      const closest = near.find((k) => !k.f.routing) || near[0];
+      if (assigned && dist(assigned.x, assigned.y, f.x, f.y) <= dist(closest.x, closest.y, f.x, f.y) + 12) tgt = assigned.f;
+      if (!tgt) tgt = this.bestTarget(f, near, attacker);
+
+      // 측후방을 여러 적에게 맞으며 약해지면 방원진으로 버티고, 위기가 지나면 횡대로 복귀
       const recentlyFlanked = b.time - f.lastFlankHit < 3;
       const threats = near.filter((k) => dist(k.x, k.y, f.x, f.y) < 12).length;
       if (recentlyFlanked && threats >= 2 && f.strength() < 0.6) this.wantFormation(f, 'circle');
       else if (f.formation === 'circle' && b.time - f.lastFlankHit > 8) this.wantFormation(f, 'line');
       else if (f.formation === 'column' && dist(f.x, f.y, tgt.x, tgt.y) < 26) this.wantFormation(f, 'line');
       this.attack(f, tgt);
+    }
+
+    // 표적 점수: 가깝고, 약하고, 아군이 이미 붙잡은 적, 나를 쏘는 적을 선호. 방원진은 기피
+    bestTarget(f, near, attacker) {
+      const b = this.b;
+      let best = null;
+      let bestScore = Infinity;
+      for (const k of near) {
+        const e = k.f;
+        let score = dist(k.x, k.y, f.x, f.y) + e.strength() * 12;
+        if (e.routing) score += 6;
+        if (e.formation === 'circle') score += A.circlePenalty;
+        if (attacker && e === attacker && e.formation !== 'circle') score -= A.attackerBonus;
+        const engagedBy = b.fleets.filter((o) => o.side === this.side && o !== f && !o.removed && o.order && o.order.type === 'attack' && o.order.targetId === e.id).length;
+        score -= Math.min(2, engagedBy) * 4;
+        if (score < bestScore) {
+          bestScore = score;
+          best = k;
+        }
+      }
+      return best.f;
+    }
+
+    dropJobsOf(f) {
+      for (const [k, h] of this.helpers) if (h.helper === f.id) this.helpers.delete(k);
+    }
+
+    // 상호 지원과 예비대 투입
+    support(mine) {
+      const b = this.b;
+      // 끝난 지원 임무 정리
+      for (const [k, h] of this.helpers) {
+        const t = b.fleetById(h.target);
+        const helper = b.fleetById(h.helper);
+        if (!t || t.removed || t.routing || !helper || !helper.active || this.role(helper) === 'regroup' || b.time - h.t > A.supportTimeout) this.helpers.delete(k);
+      }
+      const busy = new Set([...this.helpers.values()].map((h) => h.helper));
+      const free = (o) => o.active && !busy.has(o.id) && this.role(o) !== 'regroup' && b.time - o.lastHit > 3;
+      const helped = new Set([...this.helpers.keys()]);
+
+      // 1) 측후방을 맞는 아군을 돕는다(예비대 우선, 없으면 가까운 여유 함대)
+      for (const ally of mine) {
+        if (helped.has(ally.id) || b.time - ally.lastFlankHit >= 3) continue;
+        const threat = b.fleetById(ally.lastAttackerId);
+        if (!threat || threat.removed || !threat.visible[this.side]) continue;
+        const score = (o) => (this.role(o) === 'reserve' ? -100 : 0) + dist(o.x, o.y, threat.x, threat.y);
+        const cands = mine.filter((o) => o !== ally && free(o) && dist(o.x, o.y, threat.x, threat.y) < A.supportRange).sort((a, c) => score(a) - score(c));
+        if (!cands.length) continue;
+        this.dispatch(cands[0], threat, ally.id);
+        busy.add(cands[0].id);
+        helped.add(ally.id);
+      }
+
+      // 2) 예비대의 기회 투입: 전열에 구멍이 났거나(패주·재정비) 무너지는 적이 가까이 보일 때
+      for (const r of mine) {
+        if (this.role(r) !== 'reserve' || busy.has(r.id)) continue;
+        const others = mine.filter((o) => o.group === r.group && o !== r);
+        if (!others.length) {
+          this.roles.set(r.id, 'line'); // 혼자 남은 예비대는 기다릴 이유가 없다
+          continue;
+        }
+        let target = null;
+        const hole = b.fleets.find((o) => o.side === this.side && o.group === r.group && !o.removed && (o.routing || this.role(o) === 'regroup'));
+        if (hole) {
+          const x = b.fleetById(hole.lastAttackerId);
+          if (x && !x.removed && x.visible[this.side]) target = x;
+        }
+        if (!target) {
+          target =
+            b.fleets.find((e) => e.side !== this.side && !e.removed && e.visible[this.side] && (e.routing || e.strength() < A.exploitStrength) && dist(e.x, e.y, r.x, r.y) < A.exploitRange) || null;
+        }
+        if (target) this.dispatch(r, target, -1 - r.id);
+      }
+    }
+
+    dispatch(h, target, key) {
+      const b = this.b;
+      const wasReserve = this.role(h) === 'reserve';
+      this.roles.set(h.id, 'line');
+      this.helpers.set(key, { helper: h.id, target: target.id, t: b.time });
+      this.wantFormation(h, this.isFlankerType(h) && dist(h.x, h.y, target.x, target.y) < 12 ? 'wedge' : 'line');
+      if (!(h.order && h.order.type === 'attack' && h.order.targetId === target.id)) this.issue(h, { type: 'attack', targetId: target.id }, 'attack:' + target.id);
+      // 플레이어 눈에 보이는 적 예비대 투입은 알려 준다
+      if (wasReserve && this.side === 1 && h.visible[0]) b.log(`${h.name}(예비대) 투입`, 'warn');
     }
 
     // 측면 우회 계획: 옆구리가 비어 있는(다른 적 함대가 막고 있지 않은) 적을 고르고,
@@ -182,7 +367,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
       let bestD = Infinity;
       for (const k of near) {
         const e = k.f;
-        if (!k.vis || e.routing) continue;
+        if (!k.vis || e.routing || e.formation === 'circle') continue; // 방진은 옆구리가 없다
         const fx = Math.cos(e.heading);
         const fy = Math.sin(e.heading);
         const rx = -fy;

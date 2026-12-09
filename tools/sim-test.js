@@ -99,6 +99,41 @@ console.log('[측후방 피해 배율]');
   check(results['측면'] > results['정면'] * 1.15 && results['후방'] > results['측면'], '정면 < 측면 < 후방 순으로 피해가 커진다');
 }
 
+console.log('[방원진(방진)]');
+{
+  // 같은 위치에서 정면의 적에게 10초 동안 주는 피해: 횡대 vs 방원진
+  const mk = (formation) => ({
+    id: 't2',
+    mapW: 40,
+    mapH: 40,
+    seed: 2,
+    shipsPerToken: 1,
+    terrain: [],
+    fleets: [
+      { side: 0, name: 'A', x: 20, y: 20, heading: 0, comp: { battleship: 0, cruiser: 16, destroyer: 0 }, morale: 90, formation },
+      { side: 1, name: 'B', x: 27, y: 20, heading: Math.PI, comp: { battleship: 0, cruiser: 16, destroyer: 0 }, morale: 90 },
+    ],
+  });
+  const out = {};
+  for (const form of ['line', 'circle']) {
+    let total = 0;
+    for (let seed = 1; seed <= 10; seed++) {
+      const b = new SF.Battle(mk(form), { seed, noEnemyAI: true });
+      const [A, B] = b.fleets;
+      A.stance = 'hold';
+      B.stance = 'hold';
+      for (const s of B.ships) s.cd = 999;
+      for (let i = 0; i < 90; i++) b.step(1 / 30); // 방원진 함선이 바깥을 향할 시간
+      const before = B.hpTotal();
+      for (let i = 0; i < 300; i++) b.step(1 / 30);
+      total += before - B.hpTotal();
+    }
+    out[form] = total / 10;
+  }
+  console.log(`    정면의 적에게 10초간 준 피해: 횡대 ${out.line.toFixed(1)}, 방원진 ${out.circle.toFixed(1)}`);
+  check(out.circle < out.line * 0.5, '방원진은 한쪽 적에게 횡대의 절반도 못 쏜다(바깥 방향만 사격)');
+}
+
 console.log('[AI 대 AI 전투]');
 const runs = quick ? 1 : 3;
 for (const sc of SF.SCENARIOS) {

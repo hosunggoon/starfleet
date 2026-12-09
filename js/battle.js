@@ -22,6 +22,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
       this.stats = { lostTokens: [0, 0], lostShips: [0, 0], damage: [0, 0] };
       this.visTimer = 0;
       this.contactNoted = new Set();
+      this.collapseT = [0, 0]; // 각 진영이 '전세 붕괴' 상태로 머문 시간
 
       scenario.fleets.forEach((d, i) => this.fleets.push(new SF.Fleet(this, d, i)));
       for (const f of this.fleets) {
@@ -128,7 +129,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
       this.combat(dt);
       this.moraleStep();
       this.updateEffects(dt);
-      this.checkVictory();
+      this.checkVictory(dt);
     }
 
     // ── 시야 ─────────────────────────────────────────
@@ -283,7 +284,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
       const relIn = Math.abs(angleDiff(angleTo(tf.x, tf.y, s.x, s.y), tf.heading)) / DEG;
       let mulIn = relIn <= R.frontHitArc ? 1 : relIn <= R.rearHitArc ? tForm.sideMul : tForm.rearMul;
       if (tf.reformTimer > 0) mulIn *= 1.15;
-      const shock = form.shock > 1 && arc === 1 && d < def.range * 0.6 ? form.shock : 1;
+      const shock = form.shock > 1 && arc === 1 && d < def.range * 0.6 && !tForm.antiShock ? form.shock : 1;
 
       f.lastFire = this.time;
       f.revealUntil[tf.side] = Math.max(f.revealUntil[tf.side], this.time + 2); // 사격하면 위치가 드러난다
@@ -364,14 +365,51 @@ var SF = (globalThis.SF = globalThis.SF || {});
       ef.booms = ef.booms.filter((b) => b.life > 0);
     }
 
-    checkVictory() {
-      const a0 = this.fleets.some((f) => f.side === 0 && f.active);
-      const a1 = this.fleets.some((f) => f.side === 1 && f.active);
-      if (a0 && a1) return;
+    // 각 진영의 전력 평가: 싸울 수 있는 전력(패주 제외)과, 재집결 가능성을 반영한 잠재 전력
+    forceOf(side) {
+      let effective = 0;
+      let potential = 0;
+      for (const f of this.fleets) {
+        if (f.side !== side || f.removed) continue;
+        const hp = f.hpTotal();
+        if (!f.routing) effective += hp;
+        else if (f.strength() > 0.2) potential += hp * 0.5;
+      }
+      return { effective, potential: effective + potential };
+    }
+
+    // 승패: 한쪽 함대가 전부 사라지면 즉시, 아니면 '전세 붕괴'가 일정 시간 이어질 때 전군 퇴각으로 끝난다.
+    // 패주했던 함대가 재집결해 전력이 돌아오면 붕괴 시계는 초기화된다.
+    checkVictory(dt) {
+      const any0 = this.fleets.some((f) => f.side === 0 && !f.removed);
+      const any1 = this.fleets.some((f) => f.side === 1 && !f.removed);
+      if (!any0 || !any1) return this.finish(any0 ? 0 : any1 ? 1 : -1, null);
+      const F = [this.forceOf(0), this.forceOf(1)];
+      for (let s = 0; s < 2; s++) {
+        const collapsed = F[s].effective === 0 || F[s].potential < R.collapseRatio * F[1 - s].effective;
+        if (collapsed) {
+          if (this.collapseT[s] === 0) {
+            this.log(s === 1 ? `적 전선 붕괴! ${R.collapseTime}초 안에 회복하지 못하면 적이 퇴각합니다` : `아군 전선 붕괴 위기! ${R.collapseTime}초 안에 회복하지 못하면 패배합니다`, s === 1 ? 'good' : 'bad');
+          }
+          this.collapseT[s] += dt;
+        } else if (this.collapseT[s] > 0) {
+          this.collapseT[s] = 0;
+          this.log(s === 1 ? '적이 전열을 수습했습니다' : '아군 전열 수습', s === 1 ? 'warn' : 'good');
+        }
+      }
+      const lost0 = this.collapseT[0] >= R.collapseTime;
+      const lost1 = this.collapseT[1] >= R.collapseTime;
+      if (lost0 || lost1) this.finish(lost0 && lost1 ? -1 : lost1 ? 0 : 1, lost1 && !lost0 ? 1 : lost0 && !lost1 ? 0 : null);
+    }
+
+    finish(winner, retreatingSide) {
       this.over = true;
-      this.winner = a0 ? 0 : a1 ? 1 : -1;
-      this.log(this.winner === 0 ? '승리! 적 함대가 전장에서 사라졌습니다' : this.winner === 1 ? '패배… 아군 함대가 모두 무력화되었습니다' : '양군 모두 전투 불능', this.winner === 0 ? 'good' : 'bad');
-      for (const fn of this.listeners) fn('end', this.winner);
+      this.winner = winner;
+      // 전세 붕괴로 끝나면 진 쪽의 남은 함대는 전군 퇴각
+      if (retreatingSide !== null) for (const f of this.fleets) if (f.side === retreatingSide && !f.removed) f.endRetreat = true;
+      const how = retreatingSide === 1 ? ' — 적 전군 퇴각' : retreatingSide === 0 ? ' — 아군 전군 퇴각' : '';
+      this.log(winner === 0 ? `승리!${how}` : winner === 1 ? `패배…${how}` : '양군 모두 전투 불능', winner === 0 ? 'good' : 'bad');
+      for (const fn of this.listeners) fn('end', winner);
     }
   }
 

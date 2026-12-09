@@ -310,6 +310,16 @@ var SF = (globalThis.SF = globalThis.SF || {});
       this.el.enemy.textContent = formatNumber(enemy) + (unknown ? '+?' : '');
       this.el.allybar.style.width = (ally + enemy > 0 ? (100 * ally) / (ally + enemy) : 50) + '%';
       this.el.time.textContent = formatTime(b.time);
+      // 전선 붕괴 카운트다운
+      const col = $('tb-collapse');
+      const R = SF.RULES;
+      if (!b.over && b.collapseT[1] > 0) {
+        col.textContent = `적 전선 붕괴 ${Math.ceil(R.collapseTime - b.collapseT[1])}초`;
+        col.className = 'collapse good';
+      } else if (!b.over && b.collapseT[0] > 0) {
+        col.textContent = `아군 전선 붕괴 ${Math.ceil(R.collapseTime - b.collapseT[0])}초`;
+        col.className = 'collapse bad';
+      } else col.className = 'collapse hidden';
       const dens = $('btn-density');
       if (per > 1) {
         const K = app.renderer.marksPerToken(app);
@@ -478,8 +488,9 @@ var SF = (globalThis.SF = globalThis.SF || {});
           ${row('참전 척수', formatNumber(start(0)), formatNumber(start(1)))}
           ${row('손실 척수', formatNumber(b.stats.lostShips[0]), formatNumber(b.stats.lostShips[1]))}
           ${row(`전멸한 ${b.sc.unitWord}`, count(0, 'destroyed'), count(1, 'destroyed'))}
-          ${row('패주·이탈', count(0, 'routed') + b.fleets.filter((f) => f.side === 0 && f.routing && !f.removed).length, count(1, 'routed') + b.fleets.filter((f) => f.side === 1 && f.routing && !f.removed).length)}
+          ${row('패주·이탈', count(0, 'routed'), count(1, 'routed'))}
           ${row('질서 있게 철수', count(0, 'withdrawn'), count(1, 'withdrawn'))}
+          ${row('전선 붕괴로 전군 퇴각', b.fleets.filter((f) => f.side === 0 && f.endRetreat).length, b.fleets.filter((f) => f.side === 1 && f.endRetreat).length)}
         </table>`;
       this.el.result.classList.remove('hidden');
     }

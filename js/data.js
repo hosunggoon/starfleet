@@ -49,7 +49,8 @@ var SF = (globalThis.SF = globalThis.SF || {});
   SF.CLASS_ORDER = ['battleship', 'cruiser', 'destroyer'];
 
   // ── 진형 ─────────────────────────────────────────────
-  // frontArc: 정면 사격 반각(도). 그 바깥 ~100°까지는 부포 사격(15%), 그 뒤는 사각.
+  // frontArc: 함선 뱃머리 기준 정면 사격 반각(도). 그 바깥 ~100°까지는 부포 사격(15%), 그 뒤는 사각.
+  // radial: 방원진처럼 함선이 진형 바깥(방사) 방향을 향하는 진형.
   // sideMul/rearMul: 측면·후방에서 맞을 때 받는 피해·사기 타격 배율.
   SF.FORMATIONS = {
     line: {
@@ -102,11 +103,13 @@ var SF = (globalThis.SF = globalThis.SF || {});
       turn: 120,
       attack: 0.75,
       shock: 1.0,
-      defense: 0.8,
-      frontArc: 180,
+      defense: 0.85,
+      frontArc: 60, // 방원진은 함선마다 바깥(방사) 방향을 향하고 그 방향 ±60°로만 쏜다
+      radial: true,
       sideMul: 1.0,
       rearMul: 1.0,
-      desc: '전방위 방어. 측후방 약점이 없지만 화력과 속도가 낮다.',
+      antiShock: true, // 쐐기진 돌격 충격을 무력화
+      desc: '방진. 함선들이 바깥을 향해 사방을 경계해 측후방 약점이 없고 쐐기 돌격을 막아낸다. 대신 한 방향으로 쏠 수 있는 함선은 1/3 정도.',
     },
   };
   SF.FORMATION_ORDER = ['line', 'column', 'wedge', 'circle'];
@@ -150,12 +153,37 @@ var SF = (globalThis.SF = globalThis.SF || {});
     moraleWaver: 30,
     rallyAfter: 12,
     ghostLife: 25,
+    // 전세 붕괴: 한쪽의 '싸울 수 있는 전력'이 상대의 이 비율 아래로 이 시간 동안 머물면 전군 퇴각 → 전투 종료.
+    // 패주 중인 함대는 재집결할 수 있으므로 전력의 절반으로 친다(전력 20% 이하는 제외).
+    collapseRatio: 0.3,
+    collapseTime: 15,
     // 전체 템포 조절 손잡이: 이동(속도·선회)과 전투(피해)를 각각 배율로 조정한다
     moveMul: 0.5, // 이동·선회 속도 배율 (v0.1의 절반)
     damageMul: 0.4, // 피해 배율 (v0.1의 0.8에서 절반으로: 소모 속도가 절반)
     // 공격 명령 시 접근 거리: 함선 중 이 비율 이상이 표적에 사거리가 닿을 때까지 다가간다
     engageCoverage: 0.8,
     engageCoverageResume: 0.6, // 멈춘 뒤에는 이 비율 아래로 떨어져야 다시 접근
+  };
+
+  // ── AI 전술 수치 ───────────────────────────────────────
+  SF.AI_RULES = {
+    think: 1.5, // 판단 주기(초)
+    reserveMinGroup: 3, // 이 수 이상 함대가 있는 그룹은 1개를 예비대로 둔다
+    reserveBack: 10, // 예비대 대기 위치: 전열 중심 뒤 몇 칸
+    regroupMorale: 32, // 이 사기 아래면 전열 뒤로 물러나 재정비
+    regroupResume: 60, // 이 사기(또는 회복 상한-3)까지 회복하면 복귀
+    regroupBack: 14, // 재정비 위치: 전열 중심 뒤 몇 칸
+    retreatStrength: 0.2, // 전력이 이 아래이고
+    retreatMorale: 40, // 사기도 이 아래면 전장 이탈
+    supportRange: 35, // 측후방을 맞는 아군을 도우러 갈 수 있는 거리
+    supportTimeout: 20, // 지원 임무 최대 지속(초)
+    exploitStrength: 0.35, // 예비대가 노리는 '무너지는 적'의 전력 기준
+    exploitRange: 25,
+    circlePenalty: 15, // 방원진 표적 기피 정도(거리 칸 환산)
+    attackerBonus: 8, // 나를 쏘는 적 선호 정도
+    flankerMorale: 50, // 우회 기동을 할 최소 사기
+    flankAbortDmg: 0.03, // 최근 피해가 함대 내구의 이 비율을 넘으면 우회 중단
+    flankAbortMorale: 55,
   };
 
   // ── 시나리오 ─────────────────────────────────────────
