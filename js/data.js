@@ -49,7 +49,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
   SF.CLASS_ORDER = ['battleship', 'cruiser', 'destroyer'];
 
   // ── 진형 ─────────────────────────────────────────────
-  // frontArc: 정면 사격 반각(도). 그 바깥 ~115°까지는 부포 사격(40%), 그 뒤는 사각.
+  // frontArc: 정면 사격 반각(도). 그 바깥 ~100°까지는 부포 사격(15%), 그 뒤는 사각.
   // sideMul/rearMul: 측면·후방에서 맞을 때 받는 피해·사기 타격 배율.
   SF.FORMATIONS = {
     line: {
@@ -61,10 +61,10 @@ var SF = (globalThis.SF = globalThis.SF || {});
       attack: 1.0,
       shock: 1.0,
       defense: 1.0,
-      frontArc: 75,
+      frontArc: 40,
       sideMul: 1.35,
       rearMul: 1.75,
-      desc: '넓은 정면 화력. 측면·후방이 약하다.',
+      desc: '전열. 정면으로 포화를 집중한다. 측면·후방이 약하다.',
     },
     column: {
       id: 'column',
@@ -75,7 +75,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
       attack: 0.65,
       shock: 1.0,
       defense: 1.0,
-      frontArc: 35,
+      frontArc: 25,
       sideMul: 1.5,
       rearMul: 1.5,
       desc: '빠른 기동과 선회. 정면 화력이 약하고 옆구리가 길게 노출된다.',
@@ -89,7 +89,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
       attack: 1.0,
       shock: 1.4,
       defense: 1.0,
-      frontArc: 50,
+      frontArc: 35,
       sideMul: 1.5,
       rearMul: 1.9,
       desc: '돌파 진형. 근거리 정면 사격의 피해와 사기 타격이 크다.',
@@ -128,11 +128,20 @@ var SF = (globalThis.SF = globalThis.SF || {});
   // ── 전투 상수 ─────────────────────────────────────────
   SF.RULES = {
     sensorRange: 18,
-    sideArcLimit: 115, // 부포 사격이 가능한 최대 각도(도)
-    sideFireMul: 0.4,
+    sideArcLimit: 100, // 부포 사격이 가능한 최대 각도(도)
+    sideFireMul: 0.15, // 정면 호 밖(부포) 사격 효율
+    offAxisPenalty: 2.0, // 표적 선정 시 뱃머리 축에서 벗어난 적을 덜 고르는 정도(클수록 정면만 노림)
     frontHitArc: 60, // 피격 판정: 정면 범위(도)
     rearHitArc: 120, // 이 각도보다 뒤면 후방
-    reformTime: 4.0,
+    // 진형 전환: 함선이 새 자리로 실제로 이동해야 끝난다
+    reformMinTime: 1.5, // 최소 소요 시간(초)
+    reformMaxTime: 45, // 안전장치: 이 시간이 지나면 강제로 완료
+    reformDoneFrac: 0.9, // 이 비율 이상의 함선이 자리에 도착하면 완료
+    slotTolerance: 0.35, // 자리 도착 판정 거리(칸)
+    // 함선 개별 기동
+    shipCatchUp: 1.15, // 자리로 따라붙을 때 낼 수 있는 최대 속도(자기 순항 속도 대비). 함대 속도도 이 안으로 제한
+    shipTurn: 90, // 함선 선회 속도(도/초, moveMul 적용 전)
+    shipSailDist: 1.0, // 자리에서 이보다 멀면 뱃머리를 이동 방향으로 돌려 항해한다
     baseCommandDelay: 0.6,
     flagshipLostDelay: 1.5,
     reactionDelay: 2.5, // 명령 없는 함대가 사각의 적에게 반응하기까지

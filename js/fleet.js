@@ -21,6 +21,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
       this.y = fleet.y;
       this.cd = 0;
       this.flash = 0; // 피격 연출
+      this.h = fleet.heading; // 함선 자신의 뱃머리 방향
     }
   }
 
@@ -34,9 +35,14 @@ var SF = (globalThis.SF = globalThis.SF || {});
       this.x = def.x;
       this.y = def.y;
       this.heading = def.heading || 0;
+      this.hc = Math.cos(this.heading); // 방향 cos/sin 캐시(매 스텝 갱신)
+      this.hs = Math.sin(this.heading);
       this.desiredHeading = this.heading;
       this.formation = def.formation || 'line';
-      this.reformTimer = 0;
+      this.reformTimer = 0; // 0보다 크면 진형 재편 중
+      this.reformT = 0; // 재편 경과 시간
+      this.reformProgress = 1; // 자리에 도착한 함선 비율
+      this.lastAttackerId = -1;
       this.morale = def.morale || 80;
       this.baseMorale = this.morale;
       this.veteran = !!def.veteran;
@@ -125,8 +131,8 @@ var SF = (globalThis.SF = globalThis.SF || {});
     }
     // (ux, uy) 방향으로 진형 외곽까지의 거리(타원 근사). 횡대는 앞뒤로 얇고 좌우로 넓다.
     extentToward(ux, uy) {
-      const c = Math.cos(this.heading);
-      const sn = Math.sin(this.heading);
+      const c = this.hc;
+      const sn = this.hs;
       const along = ux * c + uy * sn;
       const across = -ux * sn + uy * c;
       const a = this.halfDepth || this.radius;
@@ -141,7 +147,14 @@ var SF = (globalThis.SF = globalThis.SF || {});
       return this.extentToward(ux, uy) + o.extentToward(-ux, -uy);
     }
     // 표적 함대에 사거리가 닿는 내 함선의 비율(0~1). 공격 명령의 접근 거리 판단에 쓴다.
+    // 표적을 정면으로 마주 봤을 때, 정면 사격 호 안에서 사거리가 닿는 함선만 센다.
     coverageOf(t) {
+      const face = angleTo(this.x, this.y, t.x, t.y);
+      const fcx = Math.cos(face);
+      const fcy = Math.sin(face);
+      const arcR = this.form().frontArc * DEG;
+      const cosArc = Math.cos(arcR);
+      const all = arcR >= Math.PI - 1e-6;
       let n = 0;
       let ok = 0;
       for (const s of this.ships) {
@@ -152,13 +165,40 @@ var SF = (globalThis.SF = globalThis.SF || {});
           if (!e.alive) continue;
           const dx = e.x - s.x;
           const dy = e.y - s.y;
-          if (dx * dx + dy * dy <= r2) {
+          const d2 = dx * dx + dy * dy;
+          if (d2 <= r2 && (all || dx * fcx + dy * fcy >= cosArc * Math.sqrt(d2))) {
             ok++;
             break;
           }
         }
       }
       return n ? ok / n : 0;
+    }
+    // 적 함대의 진형을 뚫고 지나가지 못하게: 적 쪽으로 파고드는 이동 성분을 없앤다(옆으로는 미끄러질 수 있음)
+    blockByEnemies(x1, y1) {
+      const b = this.battle;
+      let mx = x1 - this.x;
+      let my = y1 - this.y;
+      const rr = this.radius || 2;
+      for (const e of b.fleets) {
+        if (e.removed || e.side === this.side) continue;
+        // 외접원끼리도 안 닿으면 볼 필요 없음(빠른 제외)
+        const ex = this.x + mx - e.x;
+        const ey = this.y + my - e.y;
+        const lim = rr + (e.radius || 2);
+        if (ex * ex + ey * ey >= lim * lim) continue;
+        const d0 = dist(this.x, this.y, e.x, e.y);
+        const g = this.gapTo(e) * 0.95;
+        if (dist(this.x + mx, this.y + my, e.x, e.y) >= g || d0 < 1e-4) continue;
+        const ux = (e.x - this.x) / d0;
+        const uy = (e.y - this.y) / d0;
+        const along = mx * ux + my * uy;
+        if (along > 0) {
+          mx -= ux * along;
+          my -= uy * along;
+        }
+      }
+      return { x: this.x + mx, y: this.y + my };
     }
     // 교전 거리: 살아 있는 함선 사거리의 중앙값 근처
     engageRange() {
@@ -172,7 +212,8 @@ var SF = (globalThis.SF = globalThis.SF || {});
       for (const s of this.ships) if (s.alive) v = Math.min(v, s.def.speed);
       if (!isFinite(v)) v = 2;
       const t = this.battle.map.terrainAt(this.x, this.y);
-      let mul = this.form().speed * (SF.TERRAIN_INFO[t].move || 1);
+      // 진형 배율은 가장 느린 함선이 따라붙을 수 있는 한도(shipCatchUp) 안으로 제한(종대가 함선보다 빨라지지 않게)
+      let mul = Math.min(this.form().speed, R.shipCatchUp * 0.95) * (SF.TERRAIN_INFO[t].move || 1);
       if (this.reformTimer > 0) mul *= 0.6;
       if (this.routing) mul *= 1.1;
       else if (this.morale < R.moraleWaver) mul *= 0.9;
@@ -187,7 +228,14 @@ var SF = (globalThis.SF = globalThis.SF || {});
           n++;
         }
       const mul = n ? sum / n : 1;
-      return this.form().turn * mul * DEG * (this.reformTimer > 0 ? 0.7 : 1) * R.moveMul;
+      const base = this.form().turn * mul * DEG * (this.reformTimer > 0 ? 0.7 : 1) * R.moveMul;
+      // 진형 끝의 함선이 따라올 수 있는 속도로 제한: 넓은(큰) 함대일수록 천천히 돈다
+      let vmin = Infinity;
+      for (const s of this.ships) if (s.alive) vmin = Math.min(vmin, s.def.speed);
+      if (!isFinite(vmin)) return base;
+      const reach = Math.max(1, (this.radius || 1.7) - 0.7);
+      const cap = (vmin * R.moveMul * R.shipCatchUp) / reach;
+      return Math.min(base, cap);
     }
     commandDelay() {
       let d = R.baseCommandDelay;
@@ -282,8 +330,9 @@ var SF = (globalThis.SF = globalThis.SF || {});
     setFormation(id) {
       if (!SF.FORMATIONS[id] || id === this.formation) return;
       this.formation = id;
-      const big = this.aliveCount() > 12 ? 1.3 : 1;
-      this.reformTimer = R.reformTime * big;
+      this.reformTimer = 1;
+      this.reformT = 0;
+      this.reformProgress = 0;
       this.computeSlots();
       this.battle.emit('formation', this);
     }
@@ -365,6 +414,8 @@ var SF = (globalThis.SF = globalThis.SF || {});
     onHit(dmg, mul, attacker) {
       const b = this.battle;
       this.lastHit = b.time;
+      if (attacker) this.lastAttackerId = attacker.id;
+      this.recentDmg = (this.recentDmg || 0) + dmg; // 최근 피해(약 4초 반감)
       if (mul > 1.01) this.lastFlankHit = b.time;
       this.morale -= (dmg / this.maxHpTotal) * 60 * mul;
     }
@@ -391,7 +442,9 @@ var SF = (globalThis.SF = globalThis.SF || {});
         this.pending = this.pending.filter((p) => p.timer > 0);
         for (const p of ready) this.applyOrder(p.order);
       }
-      if (this.reformTimer > 0) this.reformTimer = Math.max(0, this.reformTimer - dt);
+
+
+      if (this.recentDmg) this.recentDmg *= Math.exp(-dt / 4);
 
       // 사기 회복
       if (!this.routing && b.time - this.lastHit > R.moraleRecoverAfter) {
@@ -501,8 +554,9 @@ var SF = (globalThis.SF = globalThis.SF || {});
         const factor = Math.max(0.12, align);
         const d = dist(this.x, this.y, target.x, target.y);
         const step = Math.min(d, this.speed() * factor * dt);
-        const nx = this.x + Math.cos(dir) * step;
-        const ny = this.y + Math.sin(dir) * step;
+        const blocked = this.blockByEnemies(this.x + Math.cos(dir) * step, this.y + Math.sin(dir) * step);
+        const nx = blocked.x;
+        const ny = blocked.y;
         if (b.map.walkableAt(nx, ny) || !b.map.walkableAt(this.x, this.y)) {
           this.x = nx;
           this.y = ny;
@@ -516,15 +570,54 @@ var SF = (globalThis.SF = globalThis.SF || {});
       const dh = angleDiff(this.desiredHeading, this.heading);
       const maxTurn = this.turnRate() * dt;
       this.heading = wrapAngle(this.heading + clamp(dh, -maxTurn, maxTurn));
+      this.hc = Math.cos(this.heading);
+      this.hs = Math.sin(this.heading);
 
-      // 함선이 슬롯을 따라간다
-      const k = Math.min(1, dt * 4);
+      // 함선이 자기 속도 한도 안에서 진형 자리를 따라간다.
+      // 자리에서 멀면 뱃머리를 이동 방향으로 돌려 항해하고, 가까우면 함대 방향을 유지한 채 미세 조정한다.
+      const sailDist = R.shipSailDist;
+      const shipTurn = R.shipTurn * DEG * R.moveMul * dt;
+      // 함대 안의 함선은 가장 느린 함선의 속도에 맞춰 움직인다(진형 유지)
+      let vminShip = Infinity;
+      for (const s of this.ships) if (s.alive) vminShip = Math.min(vminShip, s.def.speed);
+      const vmaxFleet = vminShip * R.moveMul * R.shipCatchUp * (SF.TERRAIN_INFO[b.map.terrainAt(this.x, this.y)].move || 1);
+      let inPlace = 0;
+      let alive = 0;
       for (const s of this.ships) {
         if (!s.alive) continue;
-        const p = this.slotWorld(s);
-        s.x += (p.x - s.x) * k;
-        s.y += (p.y - s.y) * k;
+        alive++;
         if (s.flash > 0) s.flash -= dt;
+        const dx = this.x + this.hc * s.fx - this.hs * s.fy - s.x;
+        const dy = this.y + this.hs * s.fx + this.hc * s.fy - s.y;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        if (d <= R.slotTolerance) inPlace++;
+        const vmax = vmaxFleet;
+        let factor = 1;
+        if (d > sailDist) {
+          // 멀리 이동: 뱃머리를 이동 방향으로 돌려 항해
+          const want = Math.atan2(dy, dx);
+          const dh = angleDiff(want, s.h);
+          s.h = wrapAngle(s.h + clamp(dh, -shipTurn, shipTurn));
+          const diff = Math.abs(dh);
+          factor = diff < Math.PI / 2 ? Math.max(0.3, Math.cos(diff)) : 0.25;
+        } else if (s.h !== this.heading) {
+          // 자리 근처: 함대 방향으로 정렬
+          const dh = angleDiff(this.heading, s.h);
+          s.h = Math.abs(dh) <= shipTurn ? this.heading : wrapAngle(s.h + (dh > 0 ? shipTurn : -shipTurn));
+        }
+        if (d > 1e-6) {
+          const step = Math.min(d, vmax * factor * dt);
+          s.x += (dx / d) * step;
+          s.y += (dy / d) * step;
+        }
+      }
+      this.reformProgress = alive ? inPlace / alive : 1;
+      if (this.reformTimer > 0) {
+        this.reformT += dt;
+        if ((this.reformT >= R.reformMinTime && this.reformProgress >= R.reformDoneFrac) || this.reformT >= R.reformMaxTime) {
+          this.reformTimer = 0;
+          this.reformProgress = 1;
+        }
       }
     }
   }

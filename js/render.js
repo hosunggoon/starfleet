@@ -649,8 +649,6 @@ var SF = (globalThis.SF = globalThis.SF || {});
     // 함대 하나의 모든 마크를 함종·상태별로 묶어 한 번에 그린다.
     drawFleetMarks(ctx, f, col, z, flankFlash, K) {
       const b = this.battle;
-      const hc = Math.cos(f.heading);
-      const hs = Math.sin(f.heading);
       const base = flankFlash ? [255, 195, 77] : col;
       const alphaN = f.routing ? 0.55 : 0.95;
       const bk = this.buckets;
@@ -663,8 +661,11 @@ var SF = (globalThis.SF = globalThis.SF || {});
           const mk = this.marksFor(s, K);
           const shown = K === 1 ? 1 : Math.max(1, Math.ceil((K * Math.max(0, s.hp)) / s.maxHp));
           // 방금 사라진 마크 자리에 섬광(최근에 그려진 적이 있을 때만)
+          // 함선마다 자기 뱃머리 방향(진형 전환·선회 중에는 함대 방향과 다를 수 있다)
+          const sc = Math.cos(s.h);
+          const ss = Math.sin(s.h);
           if (s._shownK === K && shown < s._shown && b.time - s._shownT < 0.5) {
-            for (let i = shown; i < s._shown; i++) this.addSpark(s, mk, i, hc, hs);
+            for (let i = shown; i < s._shown; i++) this.addSpark(s, mk, i, sc, ss);
           }
           s._shown = shown;
           s._shownK = K;
@@ -675,7 +676,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
           for (let i = 0; i < shown; i++) {
             const ox = mk.offs[i * 2];
             const oy = mk.offs[i * 2 + 1];
-            arr.push(p.x + (hc * ox - hs * oy) * z, p.y + (hs * ox + hc * oy) * z);
+            arr.push(p.x + (sc * ox - ss * oy) * z, p.y + (ss * ox + sc * oy) * z, sc, ss);
           }
         }
         const shape = SF.SHIP_SILHOUETTES[cls];
@@ -687,14 +688,16 @@ var SF = (globalThis.SF = globalThis.SF || {});
           ctx.beginPath();
           if (sil) {
             const pts = shape.pts;
-            for (let j = 0; j < arr.length; j += 2) {
+            for (let j = 0; j < arr.length; j += 4) {
               const x = arr[j];
               const y = arr[j + 1];
+              const mc = arr[j + 2];
+              const ms = arr[j + 3];
               for (let k = 0; k < pts.length; k++) {
                 const px = pts[k][0] * lenPx;
                 const py = pts[k][1] * lenPx;
-                const X = x + hc * px - hs * py;
-                const Y = y + hs * px + hc * py;
+                const X = x + mc * px - ms * py;
+                const Y = y + ms * px + mc * py;
                 if (k === 0) ctx.moveTo(X, Y);
                 else ctx.lineTo(X, Y);
               }
@@ -703,9 +706,10 @@ var SF = (globalThis.SF = globalThis.SF || {});
             ctx.fillStyle = rgbaq(c, a);
             ctx.fill();
           } else {
-            const dx = (hc * lenPx) / 2;
-            const dy = (hs * lenPx) / 2;
-            for (let j = 0; j < arr.length; j += 2) {
+            const half = lenPx / 2;
+            for (let j = 0; j < arr.length; j += 4) {
+              const dx = arr[j + 2] * half;
+              const dy = arr[j + 3] * half;
               ctx.moveTo(arr[j] - dx, arr[j + 1] - dy);
               ctx.lineTo(arr[j] + dx, arr[j + 1] + dy);
             }
@@ -721,10 +725,10 @@ var SF = (globalThis.SF = globalThis.SF || {});
           ctx.beginPath();
           for (let bi = 0; bi < 2; bi++) {
             const arr = bk[bi];
-            for (let j = 0; j < arr.length; j += 2) {
+            for (let j = 0; j < arr.length; j += 4) {
               for (const t of shape.turrets) {
-                const X = arr[j] + hc * t * lenPx;
-                const Y = arr[j + 1] + hs * t * lenPx;
+                const X = arr[j] + arr[j + 2] * t * lenPx;
+                const Y = arr[j + 1] + arr[j + 3] * t * lenPx;
                 ctx.moveTo(X + r, Y);
                 ctx.arc(X, Y, r, 0, Math.PI * 2);
               }

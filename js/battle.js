@@ -171,8 +171,14 @@ var SF = (globalThis.SF = globalThis.SF || {});
         for (let j = i + 1; j < fs.length; j++) {
           const a = fs[i];
           const b = fs[j];
+          // 외접원끼리 안 닿으면 건너뛴다(대부분의 쌍)
+          const ddx = a.x - b.x;
+          const ddy = a.y - b.y;
+          const lim = (a.radius || 2) + (b.radius || 2);
+          if (ddx * ddx + ddy * ddy >= lim * lim) continue;
           // 진형 모양(타원)을 반영한 최소 간격: 마주 본 횡대끼리는 가까이 붙을 수 있다
-          const minD = a.gapTo(b) * (a.side === b.side ? 1.0 : 0.9);
+          const enemy = a.side !== b.side;
+          const minD = a.gapTo(b) * (enemy ? 0.95 : 1.0);
           const d = dist(a.x, a.y, b.x, b.y);
           if (d >= minD) continue;
           let nx;
@@ -184,7 +190,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
             nx = (a.x - b.x) / d;
             ny = (a.y - b.y) / d;
           }
-          const push = (minD - d) * 0.5 * k;
+          const push = (minD - d) * 0.5 * (enemy ? Math.min(1, k * 2) : k);
           this.tryMove(a, a.x + nx * push, a.y + ny * push);
           this.tryMove(b, b.x - nx * push, b.y - ny * push);
         }
@@ -228,10 +234,12 @@ var SF = (globalThis.SF = globalThis.SF || {});
               if (!t.alive) continue;
               const d = dist(s.x, s.y, t.x, t.y);
               if (d > def.range) continue;
-              const rel = Math.abs(angleDiff(angleTo(s.x, s.y, t.x, t.y), f.heading)) / DEG;
+              // 함선 자신의 뱃머리 기준 사격 각. 뱃머리 축에 가까운 적일수록 우선(정면 포화)
+              const rel = Math.abs(angleDiff(angleTo(s.x, s.y, t.x, t.y), s.h)) / DEG;
               const arc = rel <= form.frontArc ? 1 : rel <= R.sideArcLimit ? R.sideFireMul : 0;
               if (arc === 0) continue;
-              const score = (d / arc) * (e === focus ? 0.5 : 1);
+              const off = rel / Math.max(1, form.frontArc);
+              const score = (d / arc) * (1 + R.offAxisPenalty * off * off) * (e === focus ? 0.5 : 1);
               if (score < bestScore) {
                 bestScore = score;
                 best = t;

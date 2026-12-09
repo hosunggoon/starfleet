@@ -370,7 +370,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
             <div class="bar"><div style="width:${100 * f.strength()}%;background:#5fb4ff"></div></div></div>
           <div class="row"><span class="lbl">사기</span><span class="val">${Math.max(0, Math.round(f.morale))} · ${moraleWord(f)}</span>
             <div class="bar"><div style="width:${Math.max(0, f.morale)}%;background:${moraleColor(f.morale)}"></div></div></div>
-          <div class="meta">진형 <b>${f.form().name}</b>${f.reformTimer > 0 ? ` (재편 ${f.reformTimer.toFixed(1)}초)` : ''}
+          <div class="meta">진형 <b>${f.form().name}</b>${f.reformTimer > 0 ? ` (재편 ${Math.round(f.reformProgress * 100)}%)` : ''}
             · 기함 <b>${f.flagshipLost ? '격침' : '건재'}</b> · 지휘 지연 <b>${f.commandDelay().toFixed(1)}초</b>${f.veteran ? ' · <b>정예</b>' : ''}<br>
             ${SF.CLASS_ORDER.filter((c) => cc[c].total).map((c) => `<span class="cls">${shipIcon(c, '#5fb4ff')}${SF.SHIP_CLASSES[c].name} <b>${cc[c].alive}</b>/${cc[c].total}</span>`).join(' ')}</div>`;
       } else if (sel.length > 1) {
