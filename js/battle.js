@@ -171,7 +171,8 @@ var SF = (globalThis.SF = globalThis.SF || {});
         for (let j = i + 1; j < fs.length; j++) {
           const a = fs[i];
           const b = fs[j];
-          const minD = (a.radius + b.radius) * (a.side === b.side ? 0.9 : 0.8);
+          // 진형 모양(타원)을 반영한 최소 간격: 마주 본 횡대끼리는 가까이 붙을 수 있다
+          const minD = a.gapTo(b) * (a.side === b.side ? 1.0 : 0.9);
           const d = dist(a.x, a.y, b.x, b.y);
           if (d >= minD) continue;
           let nx;

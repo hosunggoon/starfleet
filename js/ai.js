@@ -12,6 +12,9 @@ var SF = (globalThis.SF = globalThis.SF || {});
       this.mem = new Map(); // fleetId → { key, x, y }
       const foes = battle.fleets.filter((f) => f.side !== side);
       this.enemySpawn = centroid(foes);
+      this.lastContact = 0;
+      this.intel = null; // 장기 미접촉 시 쓰는 대략적 정찰 정보(적 위치 추정)
+      this.intelAt = -1e9;
     }
 
     update(dt) {
@@ -35,11 +38,26 @@ var SF = (globalThis.SF = globalThis.SF || {});
       return out;
     }
 
+    // 접촉이 없을 때 향할 곳: 처음엔 적 출발 지점, 오래(25초) 못 찾으면 대략적 정찰 정보(오차 ±8칸)
+    searchGoal() {
+      const b = this.b;
+      if (b.time - this.lastContact < 25) return this.enemySpawn;
+      if (!this.intel || b.time - this.intelAt > 15) {
+        const foes = b.fleets.filter((f) => f.side !== this.side && !f.removed);
+        if (!foes.length) return this.enemySpawn;
+        const c = centroid(foes);
+        this.intel = b.map.nearestWalkable(c.x + b.rng.range(-8, 8), c.y + b.rng.range(-8, 8));
+        this.intelAt = b.time;
+      }
+      return this.intel;
+    }
+
     think() {
       const b = this.b;
       const mine = b.fleets.filter((f) => f.side === this.side && f.active);
       if (!mine.length) return;
       const known = this.known();
+      if (known.some((k) => k.vis)) this.lastContact = b.time;
       const groups = new Map();
       for (const f of mine) {
         if (!groups.has(f.group)) groups.set(f.group, []);
@@ -48,7 +66,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
       for (const [, g] of groups) {
         const gc = centroid(g);
         const near = known.filter((k) => dist(k.x, k.y, gc.x, gc.y) < 45);
-        const goal = near.length ? centroid(near) : known.length ? centroid(known) : this.enemySpawn;
+        const goal = near.length ? centroid(near) : known.length ? centroid(known) : this.searchGoal();
         const dir = angleTo(gc.x, gc.y, goal.x, goal.y);
         const px = -Math.sin(dir);
         const py = Math.cos(dir);

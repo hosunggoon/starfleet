@@ -123,6 +123,43 @@ var SF = (globalThis.SF = globalThis.SF || {});
       for (const s of this.ships) if (s.alive) r = Math.max(r, s.def.range);
       return r;
     }
+    // (ux, uy) 방향으로 진형 외곽까지의 거리(타원 근사). 횡대는 앞뒤로 얇고 좌우로 넓다.
+    extentToward(ux, uy) {
+      const c = Math.cos(this.heading);
+      const sn = Math.sin(this.heading);
+      const along = ux * c + uy * sn;
+      const across = -ux * sn + uy * c;
+      const a = this.halfDepth || this.radius;
+      const b = this.halfWidth || this.radius;
+      return Math.sqrt(a * a * along * along + b * b * across * across);
+    }
+    // 두 함대 중심 사이에 필요한 최소 거리(진형 모양 반영)
+    gapTo(o) {
+      const d = dist(this.x, this.y, o.x, o.y) || 1e-4;
+      const ux = (o.x - this.x) / d;
+      const uy = (o.y - this.y) / d;
+      return this.extentToward(ux, uy) + o.extentToward(-ux, -uy);
+    }
+    // 표적 함대에 사거리가 닿는 내 함선의 비율(0~1). 공격 명령의 접근 거리 판단에 쓴다.
+    coverageOf(t) {
+      let n = 0;
+      let ok = 0;
+      for (const s of this.ships) {
+        if (!s.alive) continue;
+        n++;
+        const r2 = s.def.range * s.def.range;
+        for (const e of t.ships) {
+          if (!e.alive) continue;
+          const dx = e.x - s.x;
+          const dy = e.y - s.y;
+          if (dx * dx + dy * dy <= r2) {
+            ok++;
+            break;
+          }
+        }
+      }
+      return n ? ok / n : 0;
+    }
     // 교전 거리: 살아 있는 함선 사거리의 중앙값 근처
     engageRange() {
       const rs = this.ships.filter((s) => s.alive).map((s) => s.def.range);
@@ -139,7 +176,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
       if (this.reformTimer > 0) mul *= 0.6;
       if (this.routing) mul *= 1.1;
       else if (this.morale < R.moraleWaver) mul *= 0.9;
-      return v * mul;
+      return v * mul * R.moveMul;
     }
     turnRate() {
       let sum = 0;
@@ -150,7 +187,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
           n++;
         }
       const mul = n ? sum / n : 1;
-      return this.form().turn * mul * DEG * (this.reformTimer > 0 ? 0.7 : 1);
+      return this.form().turn * mul * DEG * (this.reformTimer > 0 ? 0.7 : 1) * R.moveMul;
     }
     commandDelay() {
       let d = R.baseCommandDelay;
@@ -223,6 +260,15 @@ var SF = (globalThis.SF = globalThis.SF || {});
         maxY = Math.max(maxY, s.fy);
       }
       this.width = maxY - minY + 1.2;
+      // 진형 외곽을 타원(앞뒤 반경 halfDepth, 좌우 반경 halfWidth)으로 근사 — 함대끼리의 간격 판정용
+      let minX = Infinity;
+      let maxX = -Infinity;
+      for (const s of ships) {
+        minX = Math.min(minX, s.fx);
+        maxX = Math.max(maxX, s.fx);
+      }
+      this.halfDepth = (maxX - minX) / 2 + 0.5;
+      this.halfWidth = (maxY - minY) / 2 + 0.5;
     }
 
     slotWorld(s, heading) {
@@ -402,8 +448,17 @@ var SF = (globalThis.SF = globalThis.SF || {});
             const tx = o.lastKnown.x;
             const ty = o.lastKnown.y;
             const d = dist(this.x, this.y, tx, ty);
-            const er = this.engageRange() + (t.radius || 1) * 0.5;
-            if (seen && d <= er && b.map.losClear(this.x, this.y, tx, ty)) {
+            // 앞줄만이 아니라 대부분의 함선이 사거리에 들어올 때까지 다가간다(0.5초마다 판정)
+            o.covT = (o.covT || 0) - dt;
+            if (seen && o.covT <= 0) {
+              o.cov = this.coverageOf(t);
+              o.covT = 0.5;
+            }
+            const need = o.holding ? R.engageCoverageResume : R.engageCoverage;
+            const tooClose = seen && dist(this.x, this.y, t.x, t.y) <= this.gapTo(t) + 0.6;
+            const inPosition = seen && ((o.cov || 0) >= need || tooClose) && b.map.losClear(this.x, this.y, tx, ty);
+            o.holding = inPosition;
+            if (inPosition) {
               wantFace = angleTo(this.x, this.y, tx, ty);
               o.path = null;
             } else if (!seen && d < 2) {
