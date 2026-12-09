@@ -587,7 +587,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
         ctx.textAlign = 'center';
         ctx.textBaseline = 'alphabetic';
         const count = formatNumber(f.displayShips(b.perToken));
-        const label = `${f.name}  ${count}`;
+        const label = `${f.name}  ${count}  ${f.remainingPct(b.perToken)}%`;
         ctx.fillStyle = 'rgba(5,10,20,0.55)';
         const tw = ctx.measureText(label).width;
         ctx.fillRect(c.x - tw / 2 - 4, ly - 11, tw + 8, 14);

@@ -131,10 +131,19 @@ button.mini {
 .force {
   font-family: var(--mono);
   font-size: 12px;
-  min-width: 80px;
+  min-width: 120px;
+  white-space: nowrap;
 }
 .force b {
   font-size: 14px;
+}
+.force .pct {
+  margin-left: 2px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 12px;
+  font-weight: 700;
 }
 .force.ally {
   color: var(--ally);
@@ -421,6 +430,13 @@ button.icon {
   font-family: var(--mono);
   font-size: 13px;
   margin: 2px 0 3px;
+  display: flex;
+  justify-content: space-between;
+  white-space: nowrap;
+}
+.card .n .p {
+  color: var(--dim);
+  font-size: 12px;
 }
 .card .bar {
   height: 4px;

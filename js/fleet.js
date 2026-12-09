@@ -112,6 +112,14 @@ var SF = (globalThis.SF = globalThis.SF || {});
       for (const s of this.ships) if (s.alive) n += Math.ceil((Math.max(0, s.hp) / s.maxHp) * perToken);
       return n;
     }
+    // 처음 척수 대비 남은 비율(%, 정수). 조금이라도 남아 있으면 최소 1%
+    remainingPct(perToken) {
+      const total = this.tokenCount * perToken;
+      if (!total) return 0;
+      const cur = this.displayShips(perToken);
+      const p = Math.round((100 * cur) / total);
+      return cur > 0 ? Math.max(1, p) : 0;
+    }
     classCounts() {
       const out = {};
       for (const c of SF.CLASS_ORDER) out[c] = { alive: 0, total: 0 };

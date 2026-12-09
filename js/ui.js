@@ -298,16 +298,23 @@ var SF = (globalThis.SF = globalThis.SF || {});
       // 상단 바
       let ally = 0;
       for (const f of b.fleets) if (f.side === 0 && !f.removed) ally += f.displayShips(per);
+      // 적 전력은 추정: 보이는 함대는 현재 값, 놓친 함대는 마지막 확인 값, 아직 못 본 함대는 참전 척수 그대로
       let enemy = 0;
-      let unknown = false;
+      let estimated = false;
       for (const f of b.fleets) {
         if (f.side !== 1 || f.removed) continue;
         if (f.visible[0]) enemy += f.displayShips(per);
-        else if (f.lastSeen[0]) enemy += f.lastSeen[0].count * per;
-        else unknown = true;
+        else {
+          estimated = true;
+          enemy += f.lastSeen[0] ? f.lastSeen[0].count * per : f.tokenCount * per;
+        }
       }
+      const pct = (cur, init) => (init ? Math.round((100 * cur) / init) : 0) + '%';
       this.el.ally.textContent = formatNumber(ally);
-      this.el.enemy.textContent = formatNumber(enemy) + (unknown ? '+?' : '');
+      this.el.enemy.textContent = (estimated ? '≈' : '') + formatNumber(enemy);
+      $('tb-allypct').textContent = pct(ally, b.initialShips[0]);
+      $('tb-enemypct').textContent = pct(enemy, b.initialShips[1]);
+      $('tb-enemy').parentElement.title = estimated ? '보이지 않는 적 함대는 마지막으로 확인한 규모(못 본 함대는 참전 규모)로 추정' : '';
       this.el.allybar.style.width = (ally + enemy > 0 ? (100 * ally) / (ally + enemy) : 50) + '%';
       this.el.time.textContent = formatTime(b.time);
       // 전선 붕괴 카운트다운
@@ -341,7 +348,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
         c.card.classList.toggle('routing', f.routing && !f.removed);
         c.card.classList.toggle('gone', f.removed);
         c.form.textContent = f.removed ? '' : f.form().name;
-        c.n.textContent = formatNumber(f.displayShips(per)) + '척';
+        c.n.innerHTML = `<span>${formatNumber(f.displayShips(per))}척</span><span class="p">${f.remainingPct(per)}%</span>`;
         c.hp.style.width = 100 * f.strength() + '%';
         c.mo.style.width = Math.max(0, f.morale) + '%';
         c.mo.style.background = moraleColor(f.morale);
@@ -376,7 +383,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
         const cc = f.classCounts();
         const total = f.tokenCount * per;
         html = `<h3>${esc(f.name)} <span class="status ${statusClass(f)}">${esc(f.statusText())}</span></h3>
-          <div class="row"><span class="lbl">전력</span><span class="val">${formatNumber(f.displayShips(per))} / ${formatNumber(total)}척</span>
+          <div class="row"><span class="lbl">전력</span><span class="val">${formatNumber(f.displayShips(per))} / ${formatNumber(total)}척 · ${f.remainingPct(per)}%</span>
             <div class="bar"><div style="width:${100 * f.strength()}%;background:#5fb4ff"></div></div></div>
           <div class="row"><span class="lbl">사기</span><span class="val">${Math.max(0, Math.round(f.morale))} · ${moraleWord(f)}</span>
             <div class="bar"><div style="width:${Math.max(0, f.morale)}%;background:${moraleColor(f.morale)}"></div></div></div>

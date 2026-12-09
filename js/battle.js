@@ -25,9 +25,11 @@ var SF = (globalThis.SF = globalThis.SF || {});
       this.collapseT = [0, 0]; // 각 진영이 '전세 붕괴' 상태로 머문 시간
 
       scenario.fleets.forEach((d, i) => this.fleets.push(new SF.Fleet(this, d, i)));
+      this.initialShips = [0, 0]; // 진영별 참전 척수(잔여 % 계산 기준)
       for (const f of this.fleets) {
         f.revealUntil = [0, 0];
         f.retreatEdge = this.nearestEdge(f.x, f.y);
+        this.initialShips[f.side] += f.tokenCount * this.perToken;
       }
       this.ai = [opts.aiPlayer ? new SF.AI(this, 0) : null, opts.noEnemyAI ? null : new SF.AI(this, 1)];
       this.updateVision();
