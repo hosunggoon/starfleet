@@ -242,14 +242,15 @@ var SF = (globalThis.SF = globalThis.SF || {});
     // 고정된 명령 버튼 + 갱신되는 정보 영역
     buildDetail() {
       const d = this.el.detail;
+      // 패널은 화면 아래에 붙어 있으므로, 명령 버튼을 맨 아래에 두어야 위쪽 글의 길이가 바뀌어도 버튼이 움직이지 않는다.
       d.innerHTML = `<div class="info"></div>
+        <div class="desc"></div>
         <div class="cmds">
           ${SF.FORMATION_ORDER.map((id) => `<button data-form="${id}">${SF.FORMATIONS[id].name}<small>${SF.FORMATIONS[id].key}</small></button>`).join('')}
           <button data-cmd="stop">정지<small>X</small></button>
           <button data-cmd="retreat">후퇴<small>R</small></button>
           <button data-cmd="stance" style="grid-column: span 2">자동 대응<small>H</small></button>
-        </div>
-        <div class="desc"></div>`;
+        </div>`;
       this.infoEl = d.querySelector('.info');
       this.cmdsEl = d.querySelector('.cmds');
       this.descEl = d.querySelector('.desc');

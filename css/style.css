@@ -330,11 +330,18 @@ button.icon {
   margin-left: 3px;
   font-family: var(--mono);
 }
+/* 설명 칸은 높이를 고정(3줄)해 마우스를 올릴 때 패널 크기가 변하지 않게 한다 */
 #detail .desc {
-  margin-top: 6px;
-  min-height: 16px;
+  margin-top: 8px;
+  height: calc(11.5px * 1.45 * 3);
   font-size: 11.5px;
+  line-height: 1.45;
   color: var(--dim);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
 }
 #detail .multi {
   margin-top: 6px;
