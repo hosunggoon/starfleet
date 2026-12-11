@@ -266,13 +266,29 @@ var SF = (globalThis.SF = globalThis.SF || {});
       if (assigned && dist(assigned.x, assigned.y, f.x, f.y) <= dist(closest.x, closest.y, f.x, f.y) + 12) tgt = assigned.f;
       if (!tgt) tgt = this.bestTarget(f, near, attacker);
 
-      // 측후방을 여러 적에게 맞으며 약해지면 방원진으로 버티고, 위기가 지나면 횡대로 복귀
+      this.chooseFormation(f, tgt, near);
+      this.attack(f, tgt);
+    }
+
+    // 진형 선택: 위기 대응과 상성(횡대 > 종대·방원진, 쐐기진 > 횡대, 방원진 > 쐐기진)
+    chooseFormation(f, tgt, near) {
+      const b = this.b;
+      const dT = dist(f.x, f.y, tgt.x, tgt.y);
       const recentlyFlanked = b.time - f.lastFlankHit < 3;
       const threats = near.filter((k) => dist(k.x, k.y, f.x, f.y) < 12).length;
-      if (recentlyFlanked && threats >= 2 && f.strength() < 0.6) this.wantFormation(f, 'circle');
-      else if (f.formation === 'circle' && b.time - f.lastFlankHit > 8) this.wantFormation(f, 'line');
-      else if (f.formation === 'column' && dist(f.x, f.y, tgt.x, tgt.y) < 26) this.wantFormation(f, 'line');
-      this.attack(f, tgt);
+      const wedgeNear = near.some((k) => k.vis && k.f.formation === 'wedge' && !k.f.routing && dist(k.x, k.y, f.x, f.y) < A.squareVsWedgeRange);
+      // 방진은 전열 포격에 약하므로, 적 횡대가 가까이 있으면 쐐기에 맞서 방진을 짜지 않는다
+      const lineNear = near.some((k) => k.vis && k.f.formation === 'line' && !k.f.routing && dist(k.x, k.y, f.x, f.y) < A.squareVsWedgeRange);
+      let want = null;
+      if (recentlyFlanked && threats >= 2 && f.strength() < 0.6 && !lineNear) want = 'circle'; // 측후방 포위 → 방진으로 버팀(적 전열 포격권 밖일 때만)
+      else if (wedgeNear && !lineNear) want = 'circle'; // 쐐기 돌격에는 방진
+      else if (dT < A.counterRange) {
+        if (tgt.formation === 'column' || tgt.formation === 'circle') want = 'line'; // T자 전법, 밀집 대형 포격
+        else if (tgt.formation === 'line' && this.isFlankerType(f) && dT < A.breakthroughRange) want = 'wedge'; // 전열 돌파
+        else if (f.formation === 'circle' && b.time - f.lastFlankHit > 8) want = 'line'; // 위기가 지나면 전열 복귀
+        else if (f.formation === 'column') want = 'line';
+      }
+      if (want) this.wantFormation(f, want);
     }
 
     // 표적 점수: 가깝고, 약하고, 아군이 이미 붙잡은 적, 나를 쏘는 적을 선호. 방원진은 기피

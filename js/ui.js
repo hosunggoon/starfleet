@@ -69,6 +69,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
       };
       this.buildScenarioList();
       this.buildLegend();
+      this.buildMatchups();
       this.buildDetail();
       this.bindButtons();
     }
@@ -131,6 +132,20 @@ var SF = (globalThis.SF = globalThis.SF || {});
         sl.appendChild(btn);
       }
       relabel();
+    }
+
+    // 조작법 화면의 진형 상성표
+    buildMatchups() {
+      const el = $('matchups');
+      if (!el) return;
+      const rows = [];
+      for (const a of SF.FORMATION_ORDER) {
+        for (const t of SF.FORMATION_ORDER) {
+          const m = SF.matchup(a, t);
+          if (m) rows.push(`<div class="mu"><b>${SF.FORMATIONS[a].name} → ${SF.FORMATIONS[t].name}</b><span>${esc(m.name)}: ${esc(m.text)} (피해 ×${m.dmg}, 사기 타격 ×${m.morale})</span></div>`);
+        }
+      }
+      el.innerHTML = rows.join('') + `<div class="note">아군 함대를 선택하고 적 함대에 마우스를 올리면 유불리가 보이고, 적 이름표에 ▲(유리)·▼(불리)가 붙습니다.</div>`;
     }
 
     // 조작법 화면의 함선 표현 범례
@@ -258,7 +273,10 @@ var SF = (globalThis.SF = globalThis.SF || {});
       const app = this.app;
       d.querySelectorAll('[data-form]').forEach((b) => {
         b.addEventListener('click', () => app.cmdFormation(b.dataset.form));
-        b.addEventListener('mouseenter', () => (this.hoverDesc = `${SF.FORMATIONS[b.dataset.form].name}: ${SF.FORMATIONS[b.dataset.form].desc}`));
+        b.addEventListener('mouseenter', () => {
+          const fm = SF.FORMATIONS[b.dataset.form];
+          this.hoverDesc = `${fm.name}: ${fm.desc}\n${SF.matchupSummary(fm.id)}`;
+        });
         b.addEventListener('mouseleave', () => (this.hoverDesc = null));
       });
       const descs = {
@@ -419,7 +437,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
         const hold = sel.every((f) => f.stance === 'hold');
         this.stanceBtn.innerHTML = (hold ? '방향 고정' : '자동 대응') + '<small>H</small>';
         this.stanceBtn.classList.toggle('active', hold);
-        const desc = this.hoverDesc || (sel.length === 1 ? `${sel[0].form().name}: ${sel[0].form().desc}` : '');
+        const desc = this.hoverDesc || (sel.length === 1 ? `${sel[0].form().name}: ${sel[0].form().desc}\n${SF.matchupSummary(sel[0].formation)}` : '');
         if (this.descEl.textContent !== desc) this.descEl.textContent = desc;
       }
     }

@@ -304,12 +304,16 @@ var SF = (globalThis.SF = globalThis.SF || {});
       });
       if (!hit) return;
 
-      const dmg = R.damageMul * def.damage * form.attack * arc * mulIn * tForm.defense * shock * rng.range(0.8, 1.2);
+      // 진형 상성은 '정면 대결'의 규칙: 표적의 정면에서 맞붙을 때만 적용(측후방 공격 보너스와 겹치지 않게).
+      // 방원진은 정면이 따로 없으므로 항상 적용.
+      const mu = tForm.radial || relIn <= R.frontHitArc ? SF.matchup(form.id, tForm.id) : null;
+      const dmg = R.damageMul * def.damage * form.attack * arc * mulIn * tForm.defense * shock * (mu ? mu.dmg : 1) * rng.range(0.8, 1.2);
       t.hp -= dmg;
       t.flash = 0.15;
       this.stats.damage[f.side] += dmg;
+      if (mu) this.noteMatchup(f, tf, mu);
       const prevFlank = tf.lastFlankHit;
-      tf.onHit(dmg, mulIn * shock, f);
+      tf.onHit(dmg, mulIn * shock * (mu ? mu.morale : 1), f);
       if (mulIn > 1.01 && this.time - prevFlank > 8 && tf.side === 0) this.emit('flanked', tf);
       if (t.hp <= 0 && t.alive) {
         t.alive = false;
@@ -325,6 +329,20 @@ var SF = (globalThis.SF = globalThis.SF || {});
           this.shakeNeighbors(tf, 8);
         }
       }
+    }
+
+    // 플레이어가 낀 상성 발동은 로그로 알려 준다(같은 함대 쌍은 30초에 한 번)
+    noteMatchup(f, tf, mu) {
+      this.matchupLog = this.matchupLog || new Map();
+      this.matchupStats = this.matchupStats || {};
+      this.matchupStats[mu.short] = (this.matchupStats[mu.short] || 0) + 1;
+      if (f.side !== 0 && tf.side !== 0) return;
+      const key = f.id + '>' + tf.id;
+      const last = this.matchupLog.get(key);
+      if (last !== undefined && this.time - last < 30) return;
+      this.matchupLog.set(key, this.time);
+      const good = f.side === 0;
+      this.log(`${mu.name}: ${f.name} → ${tf.name} (피해 ×${mu.dmg})`, good ? 'good' : 'bad');
     }
 
     shakeNeighbors(f, amount) {

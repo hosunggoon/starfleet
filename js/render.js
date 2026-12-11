@@ -311,6 +311,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
       this.drawPings(ctx, app);
       this.drawDragPreview(ctx, app);
       this.drawSelectBox(ctx, app);
+      this.drawHoverTip(ctx, app);
       this.drawMinimap(app);
     }
 
@@ -559,6 +560,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
       }
 
       const K = this.marksPerToken(app);
+      const primary = app.commandable ? app.commandable()[0] || null : null;
       for (const f of b.fleets) {
         if (f.removed) continue;
         const mine = f.side === 0;
@@ -588,11 +590,20 @@ var SF = (globalThis.SF = globalThis.SF || {});
         ctx.textBaseline = 'alphabetic';
         const count = formatNumber(f.displayShips(b.perToken));
         const label = `${f.name}  ${count}  ${f.remainingPct(b.perToken)}%`;
+        // 선택한 아군 함대 기준 상성 표시: ▲ 유리, ▼ 불리
+        const mark = !mine && primary ? this.matchupMark(primary.formation, f.formation) : null;
+        const mw = mark ? ctx.measureText(mark[0] + ' ').width : 0;
+        const tw = ctx.measureText(label).width + mw;
         ctx.fillStyle = 'rgba(5,10,20,0.55)';
-        const tw = ctx.measureText(label).width;
         ctx.fillRect(c.x - tw / 2 - 4, ly - 11, tw + 8, 14);
+        ctx.textAlign = 'left';
+        if (mark) {
+          ctx.fillStyle = mark[1];
+          ctx.fillText(mark[0], c.x - tw / 2, ly);
+        }
         ctx.fillStyle = rgba(col, sel ? 1 : 0.85);
-        ctx.fillText(label, c.x, ly);
+        ctx.fillText(label, c.x - tw / 2 + mw, ly);
+        ctx.textAlign = 'center';
         if (mine) {
           const bw = 40;
           ctx.fillStyle = 'rgba(255,255,255,0.12)';
@@ -631,6 +642,63 @@ var SF = (globalThis.SF = globalThis.SF || {});
         ctx.lineTo(cx - sx * k, cy);
       }
       ctx.stroke();
+    }
+
+    // 내 진형 → 적 진형 상성: 유리면 ▲, 불리면 ▼
+    matchupMark(mine, theirs) {
+      const a = SF.matchup(mine, theirs);
+      const d = SF.matchup(theirs, mine);
+      const sc = (a ? a.dmg : 1) - (d ? d.dmg : 1);
+      if (sc > 0.01) return ['▲', '#6fe3a1'];
+      if (sc < -0.01) return ['▼', '#ff6a5a'];
+      return null;
+    }
+
+    // 적 함대에 마우스를 올리면 선택한 아군 진형과의 상성을 보여 준다
+    drawHoverTip(ctx, app) {
+      const b = this.battle;
+      if (app.hoverId === null || app.hoverId === undefined || !app.input || app.input.right || app.input.box) return;
+      const e = b.fleetById(app.hoverId);
+      if (!e || e.removed || e.side !== 1 || !e.visible[0]) return;
+      const sel = app.commandable();
+      if (!sel.length) return;
+      const lines = [[`${e.name} · ${e.form().name}`, '#ff8a7c', 700]];
+      const forms = [...new Set(sel.map((f) => f.formation))].slice(0, 3);
+      for (const my of forms) {
+        const mn = SF.FORMATIONS[my].name;
+        const a = SF.matchup(my, e.formation);
+        const d = SF.matchup(e.formation, my);
+        if (a) lines.push([`아군 ${mn} 유리 — ${a.name} (피해 ×${a.dmg})`, '#6fe3a1', 500]);
+        if (d) lines.push([`아군 ${mn} 불리 — ${d.name} (받는 피해 ×${d.dmg})`, '#ff8a7c', 500]);
+        if (!a && !d) lines.push([`아군 ${mn} — 상성 없음`, '#9fb0c6', 500]);
+      }
+      lines.push(['우클릭: 공격', '#7f93ad', 500]);
+      ctx.save();
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      let w = 0;
+      for (const [t, , wt] of lines) {
+        ctx.font = `${wt} 12px ${this.font}`;
+        w = Math.max(w, ctx.measureText(t).width);
+      }
+      const lh = 17;
+      const bw = w + 18;
+      const bh = lines.length * lh + 10;
+      let x = app.input.mouse.x + 16;
+      let y = app.input.mouse.y + 18;
+      if (x + bw > this.W - 8) x = app.input.mouse.x - bw - 12;
+      if (y + bh > this.H - 8) y = app.input.mouse.y - bh - 12;
+      ctx.fillStyle = 'rgba(8,18,34,0.94)';
+      ctx.strokeStyle = 'rgba(255,106,90,0.45)';
+      ctx.lineWidth = 1;
+      ctx.fillRect(x, y, bw, bh);
+      ctx.strokeRect(x + 0.5, y + 0.5, bw, bh);
+      lines.forEach(([t, c, wt], i) => {
+        ctx.font = `${wt} 12px ${this.font}`;
+        ctx.fillStyle = c;
+        ctx.fillText(t, x + 9, y + 6 + i * lh);
+      });
+      ctx.restore();
     }
 
     // 기호 1개를 몇 개의 마크로 그릴지(막대 1개 = app.markPer척)

@@ -65,7 +65,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
       frontArc: 40,
       sideMul: 1.35,
       rearMul: 1.75,
-      desc: '전열. 정면으로 포화를 집중한다. 측면·후방이 약하다.',
+      desc: '전열. 정면으로 포화를 집중한다. 측후방이 약하다.',
     },
     column: {
       id: 'column',
@@ -79,7 +79,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
       frontArc: 25,
       sideMul: 1.5,
       rearMul: 1.5,
-      desc: '빠른 기동과 선회. 정면 화력이 약하고 옆구리가 길게 노출된다.',
+      desc: '기동용. 빠르고 잘 돈다. 화력이 약하고 앞을 가로막히면 크게 당한다.',
     },
     wedge: {
       id: 'wedge',
@@ -88,12 +88,12 @@ var SF = (globalThis.SF = globalThis.SF || {});
       speed: 1.05,
       turn: 55,
       attack: 1.0,
-      shock: 1.4,
+      shock: 1.3,
       defense: 1.0,
       frontArc: 35,
       sideMul: 1.5,
       rearMul: 1.9,
-      desc: '돌파 진형. 근거리 정면 사격의 피해와 사기 타격이 크다.',
+      desc: '돌파용. 근거리 정면 돌격이 강하다. 측후방이 매우 약하다.',
     },
     circle: {
       id: 'circle',
@@ -109,10 +109,42 @@ var SF = (globalThis.SF = globalThis.SF || {});
       sideMul: 1.0,
       rearMul: 1.0,
       antiShock: true, // 쐐기진 돌격 충격을 무력화
-      desc: '방진. 함선들이 바깥을 향해 사방을 경계해 측후방 약점이 없고 쐐기 돌격을 막아낸다. 대신 한 방향으로 쏠 수 있는 함선은 1/3 정도.',
+      desc: '방진. 사방을 경계해 측후방 약점이 없다. 한 방향으로는 1/3만 쏜다.',
     },
   };
   SF.FORMATION_ORDER = ['line', 'column', 'wedge', 'circle'];
+
+  // ── 진형 상성 ─────────────────────────────────────────
+  // SF.MATCHUPS[공격 측 진형][표적 진형] = 피해·사기 배율. 없는 조합은 1.0.
+  // 가위바위보: 횡대 > 종대·방원진, 쐐기진 > 횡대, 방원진 > 쐐기진
+  SF.MATCHUPS = {
+    line: {
+      column: { dmg: 1.3, morale: 1.3, name: 'T자 전법', short: 'T자', text: '횡대가 종대의 앞을 가로막아 일제 사격' },
+      circle: { dmg: 1.35, morale: 1.2, name: '밀집 대형 포격', short: '포격', text: '밀집한 방진은 전열의 포격에 약하다' },
+    },
+    wedge: {
+      line: { dmg: 1.3, morale: 1.5, name: '전열 돌파', short: '돌파', text: '쐐기 돌격이 얇은 전열을 파고든다' },
+    },
+    circle: {
+      wedge: { dmg: 1.3, morale: 1.2, name: '방진 일제 사격', short: '방진', text: '돌격해 오는 쐐기를 방진이 사방에서 맞받아친다' },
+    },
+  };
+  SF.matchup = function (attackerForm, targetForm) {
+    const row = SF.MATCHUPS[attackerForm];
+    return (row && row[targetForm]) || null;
+  };
+  // '강함: 종대(T자)·방원진(포격) / 약함: 쐐기진(돌파)' 같은 요약
+  SF.matchupSummary = function (formId) {
+    const strong = [];
+    const weak = [];
+    for (const other of SF.FORMATION_ORDER) {
+      const a = SF.matchup(formId, other);
+      if (a) strong.push(`${SF.FORMATIONS[other].name}(${a.short})`);
+      const d = SF.matchup(other, formId);
+      if (d) weak.push(`${SF.FORMATIONS[other].name}(${d.short})`);
+    }
+    return `강함: ${strong.join('·') || '없음'} / 약함: ${weak.join('·') || '없음'}`;
+  };
 
   // ── 지형 ─────────────────────────────────────────────
   SF.TERRAIN = {
@@ -184,6 +216,9 @@ var SF = (globalThis.SF = globalThis.SF || {});
     flankerMorale: 50, // 우회 기동을 할 최소 사기
     flankAbortDmg: 0.03, // 최근 피해가 함대 내구의 이 비율을 넘으면 우회 중단
     flankAbortMorale: 55,
+    squareVsWedgeRange: 14, // 적 쐐기진이 이 거리 안으로 오면 방원진으로 맞선다
+    counterRange: 26, // 표적이 이 거리 안이면 상성에 맞는 진형으로 바꾼다
+    breakthroughRange: 14, // 구축함 위주 함대가 적 횡대에 이 거리면 쐐기진으로 돌파
   };
 
   // ── 시나리오 ─────────────────────────────────────────
