@@ -26,6 +26,14 @@ var SF = (globalThis.SF = globalThis.SF || {});
       this.input = new SF.Input(this);
       this.ui = new SF.UI(this);
       window.addEventListener('resize', () => this.renderer.resize());
+      // 터치 전용 기기에서는 PC 플레이 안내
+      try {
+        if (window.matchMedia('(pointer: coarse)').matches && !window.matchMedia('(pointer: fine)').matches) {
+          document.getElementById('touch-note').classList.remove('hidden');
+        }
+      } catch (e) {
+        /* matchMedia 미지원 */
+      }
       requestAnimationFrame((t) => this.frame(t));
 
       // 테스트·공유용: ?scenario=pitched&run=1&speed=2, ?stress=2000&fleet=50

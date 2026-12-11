@@ -6,6 +6,8 @@ HTML5 Canvas와 순수 JavaScript로 만들었으며 빌드 도구나 외부 라
 
 ![정면 회전 시나리오 전투 장면](docs/images/screenshot.png)
 
+**▶ 플레이: <https://hosunggoon.github.io/starfleet/>** (PC 브라우저, 마우스·키보드)
+
 ## 실행
 
 - **가장 간단한 방법**: `index.html`을 브라우저로 엽니다(더블클릭). 서버가 필요 없습니다.
