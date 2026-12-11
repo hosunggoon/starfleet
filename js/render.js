@@ -668,8 +668,9 @@ var SF = (globalThis.SF = globalThis.SF || {});
         const mn = SF.FORMATIONS[my].name;
         const a = SF.matchup(my, e.formation);
         const d = SF.matchup(e.formation, my);
-        if (a) lines.push([`아군 ${mn} 유리 — ${a.name} (피해 ×${a.dmg})`, '#6fe3a1', 500]);
-        if (d) lines.push([`아군 ${mn} 불리 — ${d.name} (받는 피해 ×${d.dmg})`, '#ff8a7c', 500]);
+        const fl = (m) => (SF.matchupFlankText(m) ? `, ${SF.matchupFlankText(m)}` : '');
+        if (a) lines.push([`아군 ${mn} 유리 — ${a.name} (정면 ×${a.dmg}${fl(a)})`, '#6fe3a1', 500]);
+        if (d) lines.push([`아군 ${mn} 불리 — ${d.name} (받는 피해 정면 ×${d.dmg}${fl(d)})`, '#ff8a7c', 500]);
         if (!a && !d) lines.push([`아군 ${mn} — 상성 없음`, '#9fb0c6', 500]);
       }
       lines.push(['우클릭: 공격', '#7f93ad', 500]);

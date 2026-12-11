@@ -129,6 +129,15 @@ var SF = (globalThis.SF = globalThis.SF || {});
       wedge: { dmg: 1.3, morale: 1.2, name: '방진 일제 사격', short: '방진', text: '돌격해 오는 쐐기를 방진이 사방에서 맞받아친다' },
     },
   };
+  // 측후방에서 적용되는 상성 보너스를 사람이 읽을 문구로('+0.15' 등). 적용 안 되면 빈 문자열
+  SF.matchupFlankText = function (mu) {
+    const mode = SF.RULES.matchupFlankMode;
+    const b = mu.dmg - 1;
+    if (mode === 'halfAdd') return `측후방 +${(b / 2).toFixed(2)}`;
+    if (mode === 'halfMul') return `측후방 ×${(1 + b / 2).toFixed(2)}`;
+    if (mode === 'full') return `측후방 ×${mu.dmg}`;
+    return '';
+  };
   SF.matchup = function (attackerForm, targetForm) {
     const row = SF.MATCHUPS[attackerForm];
     return (row && row[targetForm]) || null;
@@ -187,6 +196,8 @@ var SF = (globalThis.SF = globalThis.SF || {});
     ghostLife: 25,
     // 전세 붕괴: 한쪽의 '싸울 수 있는 전력'이 상대의 이 비율 아래로 이 시간 동안 머물면 전군 퇴각 → 전투 종료.
     // 패주 중인 함대는 재집결할 수 있으므로 전력의 절반으로 친다(전력 20% 이하는 제외).
+    // 측후방 공격 시 진형 상성 적용 방식: 'none'(정면만) | 'halfAdd'(절반을 측후방 배율에 더함) | 'halfMul'(절반을 곱함) | 'full'(그대로 곱함)
+    matchupFlankMode: 'halfAdd',
     collapseRatio: 0.3,
     collapseTime: 15,
     // 전체 템포 조절 손잡이: 이동(속도·선회)과 전투(피해)를 각각 배율로 조정한다

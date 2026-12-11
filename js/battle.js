@@ -304,16 +304,32 @@ var SF = (globalThis.SF = globalThis.SF || {});
       });
       if (!hit) return;
 
-      // 진형 상성은 '정면 대결'의 규칙: 표적의 정면에서 맞붙을 때만 적용(측후방 공격 보너스와 겹치지 않게).
-      // 방원진은 정면이 따로 없으므로 항상 적용.
-      const mu = tForm.radial || relIn <= R.frontHitArc ? SF.matchup(form.id, tForm.id) : null;
-      const dmg = R.damageMul * def.damage * form.attack * arc * mulIn * tForm.defense * shock * (mu ? mu.dmg : 1) * rng.range(0.8, 1.2);
+      // 진형 상성: 정면(또는 정면이 없는 방원진)에서는 그대로. 측후방에서는 matchupFlankMode에 따라.
+      const raw = SF.matchup(form.id, tForm.id);
+      const head = tForm.radial || relIn <= R.frontHitArc;
+      let muDmg = 1;
+      let muMor = 1;
+      if (raw) {
+        if (head || R.matchupFlankMode === 'full') {
+          muDmg = raw.dmg;
+          muMor = raw.morale;
+        } else if (R.matchupFlankMode === 'halfMul') {
+          muDmg = 1 + (raw.dmg - 1) / 2;
+          muMor = 1 + (raw.morale - 1) / 2;
+        } else if (R.matchupFlankMode === 'halfAdd') {
+          // 측후방 배율에 상성 보너스의 절반을 '더한다': (mulIn + 보너스/2) ÷ mulIn
+          muDmg = (mulIn + (raw.dmg - 1) / 2) / mulIn;
+          muMor = (mulIn + (raw.morale - 1) / 2) / mulIn;
+        }
+      }
+      const mu = muDmg !== 1 ? raw : null;
+      const dmg = R.damageMul * def.damage * form.attack * arc * mulIn * tForm.defense * shock * muDmg * rng.range(0.8, 1.2);
       t.hp -= dmg;
       t.flash = 0.15;
       this.stats.damage[f.side] += dmg;
-      if (mu) this.noteMatchup(f, tf, mu);
+      if (mu) this.noteMatchup(f, tf, mu, head);
       const prevFlank = tf.lastFlankHit;
-      tf.onHit(dmg, mulIn * shock * (mu ? mu.morale : 1), f);
+      tf.onHit(dmg, mulIn * shock * muMor, f);
       if (mulIn > 1.01 && this.time - prevFlank > 8 && tf.side === 0) this.emit('flanked', tf);
       if (t.hp <= 0 && t.alive) {
         t.alive = false;
@@ -332,7 +348,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
     }
 
     // 플레이어가 낀 상성 발동은 로그로 알려 준다(같은 함대 쌍은 30초에 한 번)
-    noteMatchup(f, tf, mu) {
+    noteMatchup(f, tf, mu, head) {
       this.matchupLog = this.matchupLog || new Map();
       this.matchupStats = this.matchupStats || {};
       this.matchupStats[mu.short] = (this.matchupStats[mu.short] || 0) + 1;
@@ -342,7 +358,8 @@ var SF = (globalThis.SF = globalThis.SF || {});
       if (last !== undefined && this.time - last < 30) return;
       this.matchupLog.set(key, this.time);
       const good = f.side === 0;
-      this.log(`${mu.name}: ${f.name} → ${tf.name} (피해 ×${mu.dmg})`, good ? 'good' : 'bad');
+      const how = head ? `피해 ×${mu.dmg}` : SF.matchupFlankText(mu);
+      this.log(`${mu.name}: ${f.name} → ${tf.name} (${how})`, good ? 'good' : 'bad');
     }
 
     shakeNeighbors(f, amount) {

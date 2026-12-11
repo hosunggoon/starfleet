@@ -142,7 +142,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
       for (const a of SF.FORMATION_ORDER) {
         for (const t of SF.FORMATION_ORDER) {
           const m = SF.matchup(a, t);
-          if (m) rows.push(`<div class="mu"><b>${SF.FORMATIONS[a].name} → ${SF.FORMATIONS[t].name}</b><span>${esc(m.name)}: ${esc(m.text)} (피해 ×${m.dmg}, 사기 타격 ×${m.morale})</span></div>`);
+          if (m) rows.push(`<div class="mu"><b>${SF.FORMATIONS[a].name} → ${SF.FORMATIONS[t].name}</b><span>${esc(m.name)}: ${esc(m.text)} (정면 피해 ×${m.dmg}·사기 타격 ×${m.morale}${SF.matchupFlankText(m) ? `, ${SF.matchupFlankText(m)}` : ''})</span></div>`);
         }
       }
       el.innerHTML = rows.join('') + `<div class="note">아군 함대를 선택하고 적 함대에 마우스를 올리면 유불리가 보이고, 적 이름표에 ▲(유리)·▼(불리)가 붙습니다.</div>`;
