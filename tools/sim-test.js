@@ -134,6 +134,76 @@ console.log('[방원진(방진)]');
   check(out.circle < out.line * 0.5, '방원진은 한쪽 적에게 횡대의 절반도 못 쏜다(바깥 방향만 사격)');
 }
 
+console.log('[함대 기동]');
+{
+  // 적이 멀리 있는 빈 맵에서 16척 함대 하나를 움직여 본다
+  const sc = {
+    id: 't3',
+    mapW: 60,
+    mapH: 40,
+    seed: 3,
+    shipsPerToken: 1,
+    terrain: [],
+    fleets: [
+      { side: 0, name: 'A', x: 20, y: 20, heading: 0, comp: { battleship: 3, cruiser: 6, destroyer: 7 }, morale: 90 },
+      { side: 1, name: 'B', x: 55, y: 35, heading: Math.PI, comp: { battleship: 0, cruiser: 2, destroyer: 0 }, morale: 90 },
+    ],
+  };
+  const settle = (b) => {
+    for (let i = 0; i < 60; i++) b.step(1 / 30);
+  };
+  // 1) 진형 전환: 함선 경로가 서로 엇갈리지 않고, 함선이 제각각 뱃머리를 돌리지 않는다
+  const cross = (a, b, c, d) => {
+    const o = (p, q, r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+    return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0;
+  };
+  for (const [from, to] of [['line', 'column'], ['column', 'line'], ['line', 'wedge']]) {
+    const b = new SF.Battle({ ...sc, fleets: sc.fleets.map((f, i) => (i === 0 ? { ...f, formation: from } : f)) }, { noEnemyAI: true });
+    const f = b.fleets[0];
+    settle(b);
+    const start = f.ships.map((s) => ({ x: s.x, y: s.y }));
+    f.setFormation(to);
+    let maxTurn = 0;
+    for (let i = 0; i < 30 * 10 && f.reformTimer > 0; i++) {
+      b.step(1 / 30);
+      for (const s of f.ships) maxTurn = Math.max(maxTurn, Math.abs(SF.util.angleDiff(s.h, f.heading)));
+    }
+    const end = f.ships.map((s) => ({ x: s.x, y: s.y }));
+    let crossings = 0;
+    for (let i = 0; i < start.length; i++) for (let j = i + 1; j < start.length; j++) if (cross(start[i], end[i], start[j], end[j])) crossings++;
+    check(crossings === 0 && maxTurn < 0.05, `${SF.FORMATIONS[from].name}→${SF.FORMATIONS[to].name}: 경로 교차 ${crossings}쌍, 함선 최대 이탈 각 ${((maxTurn * 180) / Math.PI).toFixed(0)}°`);
+  }
+  // 2) 짧은 후진·옆걸음: 함대가 방향을 유지한 채 움직이고, 돌아서 가는 것보다 빠르다
+  for (const [name, dx, dy] of [['뒤로', -4, 0], ['옆으로', 0, 4]]) {
+    const b = new SF.Battle(sc, { noEnemyAI: true });
+    const f = b.fleets[0];
+    settle(b);
+    b.order(f, { type: 'move', x: f.x + dx, y: f.y + dy, finalHeading: 0 });
+    const t0 = b.time;
+    let maxTurn = 0;
+    while (b.time - t0 < 40) {
+      b.step(1 / 30);
+      maxTurn = Math.max(maxTurn, Math.abs(SF.util.angleDiff(f.heading, 0)));
+      if (!f.order && !f.pending.length) break;
+    }
+    check(maxTurn < 0.05 && b.time - t0 < 15, `${name} 4칸: 방향 유지(최대 ${((maxTurn * 180) / Math.PI).toFixed(0)}° 선회), ${(b.time - t0).toFixed(1)}초`);
+  }
+  // 3) 함선 한 척을 잃어도 나머지가 자리를 크게 뒤섞지 않는다
+  {
+    const b = new SF.Battle(sc, { noEnemyAI: true });
+    const f = b.fleets[0];
+    settle(b);
+    const before = new Map(f.ships.map((s) => [s, { fx: s.fx, fy: s.fy }]));
+    const victim = f.ships[5];
+    victim.alive = false;
+    f.onShipLost(victim, 1);
+    b.step(1 / 30);
+    let moved = 0;
+    for (const s of f.ships) if (s.alive && Math.hypot(s.fx - before.get(s).fx, s.fy - before.get(s).fy) > 0.5) moved++;
+    check(moved <= 3, `함선 1척 손실 후 자리를 0.5칸 넘게 옮긴 함선 ${moved}척(3척 이하)`);
+  }
+}
+
 console.log('[AI 대 AI 전투]');
 const runs = quick ? 1 : 3;
 for (const sc of SF.SCENARIOS) {

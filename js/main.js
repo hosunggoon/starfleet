@@ -122,7 +122,20 @@ var SF = (globalThis.SF = globalThis.SF || {});
       }
       const c = SF.centroid(sel);
       let th = facing;
-      if (th === null) th = dist(c.x, c.y, x, y) < 0.5 ? sel[0].heading : angleTo(c.x, c.y, x, y);
+      let keep = false;
+      if (th === null) {
+        // 드래그 없이 짧게 옮길 때(옆걸음·후진이 더 빠를 때)는 지금 방향을 유지한 채 그대로 평행 이동
+        keep = sel.every((f) => f.keepFacingBetter(f.x + x - c.x, f.y + y - c.y, null));
+        if (keep || dist(c.x, c.y, x, y) < 0.5) {
+          let sx = 0;
+          let sy = 0;
+          for (const f of sel) {
+            sx += Math.cos(f.heading);
+            sy += Math.sin(f.heading);
+          }
+          th = Math.atan2(sy, sx);
+        } else th = angleTo(c.x, c.y, x, y);
+      }
       const rx = -Math.sin(th);
       const ry = Math.cos(th);
       sel.sort((a, b) => a.x * rx + a.y * ry - (b.x * rx + b.y * ry));
@@ -134,7 +147,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
         const off = cur + widths[i] / 2;
         cur += widths[i] + gap;
         const p = map.nearestWalkable(x + rx * off, y + ry * off);
-        return { fleet: f, x: p.x, y: p.y, heading: th };
+        return { fleet: f, x: p.x, y: p.y, heading: keep ? null : th };
       });
     }
 

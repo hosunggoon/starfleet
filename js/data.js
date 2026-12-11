@@ -185,7 +185,17 @@ var SF = (globalThis.SF = globalThis.SF || {});
     // 함선 개별 기동
     shipCatchUp: 1.15, // 자리로 따라붙을 때 낼 수 있는 최대 속도(자기 순항 속도 대비). 함대 속도도 이 안으로 제한
     shipTurn: 90, // 함선 선회 속도(도/초, moveMul 적용 전)
-    shipSailDist: 1.0, // 자리에서 이보다 멀면 뱃머리를 이동 방향으로 돌려 항해한다
+    // 방향에 따른 이동 속도: 함선·함대는 뱃머리 방향을 유지한 채 옆·뒤로도 움직일 수 있지만 느리다
+    moveSideMul: 0.6, // 함대가 방향을 유지한 채 옆으로 갈 때
+    moveBackMul: 0.4, // 함대가 방향을 유지한 채 뒤로 갈 때(후진)
+    slotSideMul: 0.8, // 진형 안에서 함선이 자리를 잡으러 옆으로 움직일 때
+    slotBackMul: 0.7, // 진형 안에서 함선이 뒤로 움직일 때
+    // 진형 재편 때 함선-자리 배정: 이동 거리(칸²)를 최소로 하되, 무거운 함종은 앞줄·기함은 중앙을 선호
+    reformClassWeight: 1.0,
+    reformFlagWeight: 4,
+    reformAssignMax: 160, // 이보다 큰 함대는 계산량 때문에 함종 순서 배정만
+    reslotDelay: 0.5, // 함선 손실 후 자리 재배정 최소 간격(초)
+    slotBudget: 1.2e6, // 스텝당 자리 배정 계산 예산(함선 수³ 합). 100척 함대 하나 ≈ 1e6
     baseCommandDelay: 0.6,
     flagshipLostDelay: 1.5,
     reactionDelay: 2.5, // 명령 없는 함대가 사각의 적에게 반응하기까지

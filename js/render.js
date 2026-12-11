@@ -455,7 +455,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
           this.pathLine(ctx, f, o.path || [], rgba(col, base * 0.8), [6, 5]);
           if (o.type === 'move' && sel) {
             const end = o.path && o.path.length ? o.path[o.path.length - 1] : { x: o.x, y: o.y };
-            this.marker(ctx, end.x, end.y, o.finalHeading, rgba(col, 0.8));
+            this.marker(ctx, end.x, end.y, o.keepFacing ? o.face : o.finalHeading, rgba(col, 0.8));
           }
         } else if (o && o.type === 'attack') {
           const t = b.fleetById(o.targetId);

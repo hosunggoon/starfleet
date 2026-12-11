@@ -126,6 +126,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
         this.updateVision();
       }
       for (const ai of this.ai) if (ai) ai.update(dt);
+      this.slotBudget = SF.RULES.slotBudget; // 함대 자리 재배정 계산 예산(스텝당)
       for (const f of this.fleets) f.update(dt);
       this.separate(dt);
       this.combat(dt);

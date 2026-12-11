@@ -5,6 +5,69 @@ var SF = (globalThis.SF = globalThis.SF || {});
   const { clamp, dist, angleTo, angleDiff, wrapAngle, DEG } = SF.util;
   const R = SF.RULES;
 
+  // 뱃머리 기준 이동 방향(rel, 0~π)에 따른 속도 배율: 앞 1 → 옆 side → 뒤 back (선형 보간)
+  function dirFactor(rel, side, back) {
+    const h = Math.PI / 2;
+    return rel <= h ? 1 - (1 - side) * (rel / h) : side - (side - back) * ((rel - h) / h);
+  }
+  SF.dirFactor = dirFactor;
+
+  // 헝가리안 알고리즘: n×n 비용(행 우선 평면 배열)에서 합이 최소인 배정. 반환 ans[행] = 열
+  // 버퍼는 재사용한다(자리 배정이 자주 불리므로 할당을 줄임)
+  let hbuf = null;
+  function hungarian(cost, n) {
+    if (!hbuf || hbuf.n < n) {
+      const m = Math.max(n, 32) + 1;
+      hbuf = { n: m - 1, u: new Float64Array(m), v: new Float64Array(m), minv: new Float64Array(m), p: new Int32Array(m), way: new Int32Array(m), used: new Uint8Array(m) };
+    }
+    const { u, v, minv, p, way, used } = hbuf;
+    const INF = 1e18;
+    u.fill(0, 0, n + 1);
+    v.fill(0, 0, n + 1);
+    p.fill(0, 0, n + 1);
+    for (let i = 1; i <= n; i++) {
+      p[0] = i;
+      let j0 = 0;
+      minv.fill(INF, 0, n + 1);
+      used.fill(0, 0, n + 1);
+      do {
+        used[j0] = 1;
+        const i0 = p[j0];
+        const row = (i0 - 1) * n - 1;
+        const ui0 = u[i0];
+        let delta = INF;
+        let j1 = 0;
+        for (let j = 1; j <= n; j++) {
+          if (used[j]) continue;
+          const cur = cost[row + j] - ui0 - v[j];
+          if (cur < minv[j]) {
+            minv[j] = cur;
+            way[j] = j0;
+          }
+          if (minv[j] < delta) {
+            delta = minv[j];
+            j1 = j;
+          }
+        }
+        for (let j = 0; j <= n; j++) {
+          if (used[j]) {
+            u[p[j]] += delta;
+            v[j] -= delta;
+          } else minv[j] -= delta;
+        }
+        j0 = j1;
+      } while (p[j0] !== 0);
+      do {
+        const j1 = way[j0];
+        p[j0] = p[j1];
+        j0 = j1;
+      } while (j0);
+    }
+    const ans = new Int32Array(n);
+    for (let j = 1; j <= n; j++) if (p[j]) ans[p[j] - 1] = j - 1;
+    return ans;
+  }
+
   class Ship {
     constructor(clsId, fleet, index) {
       this.cls = clsId;
@@ -80,6 +143,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
         s.x = p.x;
         s.y = p.y;
       }
+      this._placed = true; // 이후 재편·손실 때는 이동 거리 기준 배정
     }
 
     // ── 상태 조회 ──────────────────────────────────────
@@ -276,6 +340,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
     // ── 진형 ──────────────────────────────────────────
     // 현재 진형과 생존 함선 수로 슬롯을 다시 배치한다.
     computeSlots() {
+      this.slotsDirty = false;
       const ships = this.aliveShips();
       const n = ships.length;
       if (!n) return;
@@ -290,6 +355,33 @@ var SF = (globalThis.SF = globalThis.SF || {});
       cx /= n;
       cy /= n;
       const flag = ships.find((s) => s.flagship);
+      // 처음 배치(또는 아주 큰 함대)는 함종 순서대로, 이미 자리 잡은 함대는 이동 거리가 최소가 되게
+      if (this._placed && n <= R.reformAssignMax) this.assignByDistance(ships, slots, cx, cy, flag);
+      else this.assignByPriority(ships, slots, cx, cy, flag);
+      let r = 0;
+      for (const s of ships) r = Math.max(r, Math.hypot(s.fx, s.fy));
+      this.radius = r + 0.7;
+      // 정면 폭(측면 대열 배치용)
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const s of ships) {
+        minY = Math.min(minY, s.fy);
+        maxY = Math.max(maxY, s.fy);
+      }
+      this.width = maxY - minY + 1.2;
+      // 진형 외곽을 타원(앞뒤 반경 halfDepth, 좌우 반경 halfWidth)으로 근사 — 함대끼리의 간격 판정용
+      let minX = Infinity;
+      let maxX = -Infinity;
+      for (const s of ships) {
+        minX = Math.min(minX, s.fx);
+        maxX = Math.max(maxX, s.fx);
+      }
+      this.halfDepth = (maxX - minX) / 2 + 0.5;
+      this.halfWidth = (maxY - minY) / 2 + 0.5;
+    }
+
+    // 함종 순서 배정: 기함은 중앙 약간 뒤, 나머지는 무거운 함종부터 앞쪽 슬롯
+    assignByPriority(ships, slots, cx, cy, flag) {
       const rest = ships.filter((s) => s !== flag).sort((a, b) => b.def.priority - a.def.priority || a.index - b.index);
       let pool = slots.slice();
       if (flag) {
@@ -313,26 +405,53 @@ var SF = (globalThis.SF = globalThis.SF || {});
         s.fx = pool[i].fx;
         s.fy = pool[i].fy;
       });
-      let r = 0;
-      for (const s of ships) r = Math.max(r, Math.hypot(s.fx, s.fy));
-      this.radius = r + 0.7;
-      // 정면 폭(측면 대열 배치용)
-      let minY = Infinity;
-      let maxY = -Infinity;
-      for (const s of ships) {
-        minY = Math.min(minY, s.fy);
-        maxY = Math.max(maxY, s.fy);
+    }
+
+    // 재편·손실 때 함선을 새 자리에 배정: 지금 위치에서 가까운 자리로(경로가 엇갈리지 않게),
+    // 무거운 함종은 앞줄, 기함은 중앙을 선호. 비용 = 거리 + 함종 앞줄 선호 + 기함 중앙 선호
+    assignByDistance(ships, slots, cx, cy, flag) {
+      const n = ships.length;
+      const c = this.hc;
+      const sn = this.hs;
+      let minFx = Infinity;
+      let maxFx = -Infinity;
+      for (const sl of slots) {
+        minFx = Math.min(minFx, sl.fx);
+        maxFx = Math.max(maxFx, sl.fx);
       }
-      this.width = maxY - minY + 1.2;
-      // 진형 외곽을 타원(앞뒤 반경 halfDepth, 좌우 반경 halfWidth)으로 근사 — 함대끼리의 간격 판정용
-      let minX = Infinity;
-      let maxX = -Infinity;
-      for (const s of ships) {
-        minX = Math.min(minX, s.fx);
-        maxX = Math.max(maxX, s.fx);
+      const span = maxFx - minFx;
+      const classW = this.form().radial ? 0 : R.reformClassWeight;
+      // 슬롯의 월드 위치·앞줄 정도는 한 번만 계산
+      const wx = new Float64Array(n);
+      const wy = new Float64Array(n);
+      const front = new Float64Array(n);
+      for (let j = 0; j < n; j++) {
+        const sl = slots[j];
+        wx[j] = this.x + c * sl.fx - sn * sl.fy;
+        wy[j] = this.y + sn * sl.fx + c * sl.fy;
+        front[j] = span > 1e-6 ? (sl.fx - minFx) / span : 0.5;
       }
-      this.halfDepth = (maxX - minX) / 2 + 0.5;
-      this.halfWidth = (maxY - minY) / 2 + 0.5;
+      const cost = new Float64Array(n * n);
+      for (let i = 0; i < n; i++) {
+        const s = ships[i];
+        const pr = (s.def.priority - 1) / 2; // 전함 1, 순양함 0.5, 구축함 0
+        const isFlag = s === flag;
+        const base = i * n;
+        for (let j = 0; j < n; j++) {
+          const dx = wx[j] - s.x;
+          const dy = wy[j] - s.y;
+          const df = pr - front[j];
+          // 거리(제곱이 아닌 직선 거리)의 합이 최소인 배정은 경로가 서로 엇갈리지 않는다
+          let v = Math.sqrt(dx * dx + dy * dy) + classW * df * df;
+          if (isFlag) v += R.reformFlagWeight * ((slots[j].fx - cx + 0.3) ** 2 + (slots[j].fy - cy) ** 2);
+          cost[base + j] = v;
+        }
+      }
+      const ans = hungarian(cost, n);
+      for (let i = 0; i < n; i++) {
+        ships[i].fx = slots[ans[i]].fx;
+        ships[i].fy = slots[ans[i]].fy;
+      }
     }
 
     slotWorld(s, heading) {
@@ -343,13 +462,30 @@ var SF = (globalThis.SF = globalThis.SF || {});
       return { x: this.x + c * s.fx - sn * s.fy, y: this.y + sn * s.fx + c * s.fy };
     }
 
+    // (tx, ty)까지 직선으로 갈 때, 뱃머리를 돌리지 않고(도착 방향 fh가 있으면 그쪽으로 돌면서) 옆·뒤로 가는 편이
+    // 먼저 진행 방향으로 돌아서 가는 것보다 빠른가. fh가 null이면 지금 방향 유지 vs 진행 방향으로 돌아 도착.
+    keepFacingBetter(tx, ty, fh) {
+      const d = dist(this.x, this.y, tx, ty);
+      if (d <= 0.3) return false;
+      const travel = angleTo(this.x, this.y, tx, ty);
+      const v = Math.max(0.05, this.speed());
+      const tr = Math.max(0.01, this.turnRate());
+      const face = fh !== null && fh !== undefined ? fh : this.heading;
+      const rel = Math.abs(angleDiff(travel, this.heading));
+      const tKeep = Math.max(d / (v * dirFactor(rel, R.moveSideMul, R.moveBackMul)), Math.abs(angleDiff(face, this.heading)) / tr);
+      const tTurn = rel / tr + d / v + (fh !== null && fh !== undefined ? Math.abs(angleDiff(fh, travel)) / tr : 0);
+      return tKeep <= tTurn;
+    }
+
     setFormation(id) {
       if (!SF.FORMATIONS[id] || id === this.formation) return;
       this.formation = id;
       this.reformTimer = 1;
       this.reformT = 0;
       this.reformProgress = 0;
-      this.computeSlots();
+      // 새 자리 계산은 다음 갱신 때(한 스텝에 여러 함대가 동시에 바꾸면 몇 스텝에 나눠 계산)
+      this.slotsDirty = true;
+      this.nextReslot = 0;
       this.battle.emit('formation', this);
     }
 
@@ -368,7 +504,13 @@ var SF = (globalThis.SF = globalThis.SF || {});
       switch (o.type) {
         case 'move': {
           const path = b.map.findPath(this.x, this.y, o.x, o.y);
-          this.order = { type: 'move', path, finalHeading: o.finalHeading ?? null, x: o.x, y: o.y };
+          const ord = { type: 'move', path, finalHeading: o.finalHeading ?? null, x: o.x, y: o.y, keepFacing: false, face: this.heading };
+          // 짧은 직선 이동은 방향을 유지한 채(옆걸음·후진) 가는 편이 빠르면 그렇게 한다
+          if (path.length === 1 && this.keepFacingBetter(path[0].x, path[0].y, ord.finalHeading)) {
+            ord.keepFacing = true;
+            ord.face = ord.finalHeading !== null ? ord.finalHeading : this.heading;
+          }
+          this.order = ord;
           break;
         }
         case 'attack': {
@@ -443,13 +585,25 @@ var SF = (globalThis.SF = globalThis.SF || {});
         this.morale -= 20;
         this.battle.emit('flagship', this);
       }
-      this.computeSlots();
+      // 손실이 한꺼번에 여러 척 나도 자리 재배정은 잠시 모았다가 한 번에(성능)
+      this.slotsDirty = true;
     }
 
     // ── 매 틱 갱신 ────────────────────────────────────
     update(dt) {
       if (this.removed) return;
       const b = this.battle;
+      if (this.slotsDirty && b.time >= (this.nextReslot || 0)) {
+        // 계산량(함선 수³)을 전투 전체의 스텝당 예산 안에서만. 한 스텝에 최소 한 함대는 계산
+        let n = 0;
+        for (const s of this.ships) if (s.alive) n++;
+        const cost = n <= R.reformAssignMax ? n * n * n : n;
+        if (b.slotBudget >= R.slotBudget || cost <= b.slotBudget) {
+          b.slotBudget -= cost;
+          this.computeSlots();
+          this.nextReslot = b.time + R.reslotDelay;
+        }
+      }
 
       // 지휘 지연 처리
       if (this.pending.length) {
@@ -564,10 +718,17 @@ var SF = (globalThis.SF = globalThis.SF || {});
       this.moving = false;
       if (target) {
         const dir = angleTo(this.x, this.y, target.x, target.y);
-        this.desiredHeading = dir;
         const diff = Math.abs(angleDiff(dir, this.heading));
-        const align = diff < Math.PI / 2 ? Math.cos(diff) : 0;
-        const factor = Math.max(0.12, align);
+        let factor;
+        if (o && o.keepFacing) {
+          // 방향 유지 이동: 지정한 방향을 바라본 채 옆걸음·후진(느림)
+          this.desiredHeading = o.face;
+          factor = dirFactor(diff, R.moveSideMul, R.moveBackMul);
+        } else {
+          this.desiredHeading = dir;
+          const align = diff < Math.PI / 2 ? Math.cos(diff) : 0;
+          factor = Math.max(0.12, align);
+        }
         const d = dist(this.x, this.y, target.x, target.y);
         const step = Math.min(d, this.speed() * factor * dt);
         const blocked = this.blockByEnemies(this.x + Math.cos(dir) * step, this.y + Math.sin(dir) * step);
@@ -577,7 +738,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
           this.x = nx;
           this.y = ny;
         }
-        this.moving = factor > 0.5;
+        this.moving = o && o.keepFacing ? step > 1e-4 : factor > 0.5;
       } else if (wantFace !== null) {
         this.desiredHeading = wantFace;
       }
@@ -589,15 +750,14 @@ var SF = (globalThis.SF = globalThis.SF || {});
       this.hc = Math.cos(this.heading);
       this.hs = Math.sin(this.heading);
 
-      // 함선이 자기 속도 한도 안에서 진형 자리를 따라간다.
-      // 자리에서 멀면 뱃머리를 이동 방향으로 돌려 항해하고, 가까우면 함대 방향을 유지한 채 미세 조정한다.
-      const sailDist = R.shipSailDist;
+      // 함선이 자기 속도 한도 안에서 진형 자리를 따라간다. 뱃머리는 늘 진형 방향(방원진은 바깥 방향)을
+      // 유지하고, 앞으로는 빠르게·옆·뒤로는 느리게 움직인다(진형 전환·선회 때 함선이 제각각 돌지 않도록).
       const radial = !!this.form().radial;
       const shipTurn = R.shipTurn * DEG * R.moveMul * dt;
       // 함대 안의 함선은 가장 느린 함선의 속도에 맞춰 움직인다(진형 유지)
       let vminShip = Infinity;
       for (const s of this.ships) if (s.alive) vminShip = Math.min(vminShip, s.def.speed);
-      const vmaxFleet = vminShip * R.moveMul * R.shipCatchUp * (SF.TERRAIN_INFO[b.map.terrainAt(this.x, this.y)].move || 1);
+      const vmax = vminShip * R.moveMul * R.shipCatchUp * (SF.TERRAIN_INFO[b.map.terrainAt(this.x, this.y)].move || 1);
       let inPlace = 0;
       let alive = 0;
       for (const s of this.ships) {
@@ -608,24 +768,13 @@ var SF = (globalThis.SF = globalThis.SF || {});
         const dy = this.y + this.hs * s.fx + this.hc * s.fy - s.y;
         const d = Math.sqrt(dx * dx + dy * dy);
         if (d <= R.slotTolerance) inPlace++;
-        const vmax = vmaxFleet;
-        let factor = 1;
-        if (d > sailDist) {
-          // 멀리 이동: 뱃머리를 이동 방향으로 돌려 항해
-          const want = Math.atan2(dy, dx);
-          const dh = angleDiff(want, s.h);
-          s.h = wrapAngle(s.h + clamp(dh, -shipTurn, shipTurn));
-          const diff = Math.abs(dh);
-          factor = diff < Math.PI / 2 ? Math.max(0.3, Math.cos(diff)) : 0.25;
-        } else {
-          // 자리 근처: 진형 방향으로 정렬(방원진은 바깥 방향, 그 외는 함대 방향)
-          const face = radial && (s.fx !== 0 || s.fy !== 0) ? wrapAngle(this.heading + Math.atan2(s.fy, s.fx)) : this.heading;
-          if (s.h !== face) {
-            const dh = angleDiff(face, s.h);
-            s.h = Math.abs(dh) <= shipTurn ? face : wrapAngle(s.h + (dh > 0 ? shipTurn : -shipTurn));
-          }
+        const face = radial && (s.fx !== 0 || s.fy !== 0) ? wrapAngle(this.heading + Math.atan2(s.fy, s.fx)) : this.heading;
+        if (s.h !== face) {
+          const dh = angleDiff(face, s.h);
+          s.h = Math.abs(dh) <= shipTurn ? face : wrapAngle(s.h + (dh > 0 ? shipTurn : -shipTurn));
         }
-        if (d > 1e-6) {
+        if (d > 1e-4) {
+          const factor = d > 0.05 ? dirFactor(Math.abs(angleDiff(Math.atan2(dy, dx), s.h)), R.slotSideMul, R.slotBackMul) : 1;
           const step = Math.min(d, vmax * factor * dt);
           s.x += (dx / d) * step;
           s.y += (dy / d) * step;
@@ -634,7 +783,7 @@ var SF = (globalThis.SF = globalThis.SF || {});
       this.reformProgress = alive ? inPlace / alive : 1;
       if (this.reformTimer > 0) {
         this.reformT += dt;
-        if ((this.reformT >= R.reformMinTime && this.reformProgress >= R.reformDoneFrac) || this.reformT >= R.reformMaxTime) {
+        if ((this.reformT >= R.reformMinTime && this.reformProgress >= R.reformDoneFrac && !this.slotsDirty) || this.reformT >= R.reformMaxTime) {
           this.reformTimer = 0;
           this.reformProgress = 1;
         }
