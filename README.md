@@ -88,3 +88,14 @@ HTML5 Canvas와 순수 JavaScript로 만들었으며 빌드 도구나 외부 라
 node tools/sim-test.js          # 진형·경로·측후방 배율 검사 + 시나리오별 AI 대 AI 전투 3회씩
 node tools/sim-test.js --quick  # 시나리오별 1회만
 ```
+
+## 저작권·이용 안내
+
+© 2026 hosunggoon. All rights reserved.
+
+- 게임은 누구나 무료로 플레이할 수 있습니다.
+- 소스 코드와 문서는 GitHub에서 열람할 수 있습니다(GitHub 이용약관에 따른 열람·포크 포함).
+- 허락 없이 이 게임이나 코드를 복제·수정해 재배포하거나, 상업적으로 이용(판매, 유료 서비스, 광고 수익 등)하는 것을 금지합니다.
+- 이용 문의는 GitHub 이슈로 남겨 주세요.
+
+Free to play. Redistribution, modification for redistribution, or any commercial use without permission is prohibited.
